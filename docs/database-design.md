@@ -1,0 +1,219 @@
+# Swaola – Database Design
+
+## 1. Database Overview
+
+Swaola will use MongoDB Atlas as its primary database.
+
+MongoDB stores application data in collections. Each collection contains documents representing records.
+
+The initial database will have six main collections:
+
+1. Users
+2. Workspaces
+3. Documents
+4. DocumentChunks
+5. Conversations
+6. Messages
+
+## 2. Users Collection
+
+Stores registered user information.
+
+| Field | Data Type | Description |
+|---|---|---|
+| _id | ObjectId | Unique user ID |
+| name | String | User's full name |
+| email | String | Unique email address |
+| passwordHash | String | Hashed password |
+| preferredLanguage | String | English or Nepali |
+| createdAt | Date | Account creation date |
+| updatedAt | Date | Last update date |
+
+Security:
+- Email must be unique.
+- Passwords must be hashed before storage.
+- Never store plain-text passwords.
+
+## 3. Workspaces Collection
+
+Stores workspaces created by users.
+
+| Field | Data Type | Description |
+|---|---|---|
+| _id | ObjectId | Unique workspace ID |
+| ownerId | ObjectId | Reference to Users |
+| name | String | Workspace name |
+| description | String | Workspace description |
+| createdAt | Date | Creation date |
+| updatedAt | Date | Last update date |
+
+Example workspace names:
+- Computer Science
+- Database Management
+- Mathematics
+- Research Papers
+
+Each workspace belongs to one user.
+
+## 4. Documents Collection
+
+Stores metadata about uploaded PDF files.
+
+| Field | Data Type | Description |
+|---|---|---|
+| _id | ObjectId | Unique document ID |
+| workspaceId | ObjectId | Reference to Workspaces |
+| ownerId | ObjectId | Reference to Users |
+| originalName | String | Original PDF filename |
+| storageKey | String | File storage identifier |
+| mimeType | String | Uploaded file type |
+| fileSize | Number | File size in bytes |
+| status | String | Processing status |
+| pageCount | Number | Number of PDF pages |
+| errorMessage | String | Processing error, if any |
+| createdAt | Date | Upload date |
+| updatedAt | Date | Last update date |
+
+Possible document statuses:
+
+- uploaded
+- processing
+- completed
+- failed
+
+The actual PDF file will be stored in external file storage, not directly inside this collection.
+
+## 5. DocumentChunks Collection
+
+Stores extracted PDF text divided into smaller sections.
+
+Each chunk will have its own embedding vector for semantic search.
+
+| Field | Data Type | Description |
+|---|---|---|
+| _id | ObjectId | Unique chunk ID |
+| documentId | ObjectId | Reference to Documents |
+| workspaceId | ObjectId | Reference to Workspaces |
+| ownerId | ObjectId | Reference to Users |
+| chunkIndex | Number | Position of the chunk |
+| text | String | Extracted text |
+| pageNumber | Number | Source PDF page |
+| embedding | Array of Numbers | Vector representation |
+| createdAt | Date | Creation date |
+
+Important:
+- Preserve the original page number during extraction.
+- Store the embedding model information consistently.
+- Chunk size and embedding dimensions will be finalized during implementation.
+
+## 6. Conversations Collection
+
+Stores AI chat conversations.
+
+| Field | Data Type | Description |
+|---|---|---|
+| _id | ObjectId | Unique conversation ID |
+| ownerId | ObjectId | Reference to Users |
+| workspaceId | ObjectId | Reference to Workspaces |
+| title | String | Conversation title |
+| createdAt | Date | Creation date |
+| updatedAt | Date | Last activity |
+
+A conversation belongs to one user and one workspace.
+
+## 7. Messages Collection
+
+Stores individual messages inside conversations.
+
+| Field | Data Type | Description |
+|---|---|---|
+| _id | ObjectId | Unique message ID |
+| conversationId | ObjectId | Reference to Conversations |
+| role | String | user or assistant |
+| content | String | Message content |
+| citations | Array | Referenced document pages |
+| createdAt | Date | Message timestamp |
+
+Example citation structure:
+
+```json
+{
+  "documentId": "document_object_id",
+  "documentName": "biology-notes.pdf",
+  "pageNumber": 12,
+  "chunkId": "chunk_object_id"
+}
+```
+
+A user message normally has no citations. An assistant message can contain one or more citations.
+
+## 8. Database Relationships
+
+```text
+USERS
+  |
+  |---- WORKSPACES
+  |        |
+  |        |---- DOCUMENTS
+  |        |        |
+  |        |        |---- DOCUMENT CHUNKS
+  |        |
+  |        |---- CONVERSATIONS
+  |                 |
+  |                 |---- MESSAGES
+```
+
+Relationship explanation:
+
+- One user can own multiple workspaces.
+- One workspace can contain multiple documents.
+- One document can produce multiple document chunks.
+- One workspace can contain multiple conversations.
+- One conversation can contain multiple messages.
+
+## 9. Important Database Indexes
+
+The following indexes will improve lookup performance:
+
+### Users
+- Unique index on email.
+
+### Workspaces
+- Index on ownerId.
+
+### Documents
+- Index on workspaceId.
+- Compound index on ownerId and workspaceId.
+
+### DocumentChunks
+- Index on documentId.
+- Index on workspaceId and ownerId.
+- MongoDB Atlas Vector Search index on embedding.
+
+### Conversations
+- Index on ownerId and updatedAt.
+
+### Messages
+- Index on conversationId and createdAt.
+
+The exact vector index configuration will depend on the selected embedding model.
+
+## 10. Data Security
+
+- Every private resource must be associated with its owner.
+- Users must only access their own workspaces, documents, chunks, and conversations.
+- Ownership must be checked on the backend.
+- Never trust ownerId sent by the frontend.
+- Vector searches must filter results by authenticated owner and workspace.
+- Deleting a document must also remove its associated chunks and stored PDF.
+- Deleting a workspace must handle its associated documents and conversations safely.
+
+## 11. Database Design Goal
+
+The database should be:
+
+- Secure.
+- Easy to maintain.
+- Suitable for semantic search.
+- Scalable as the number of documents increases.
+- Organized for future features such as summaries, quizzes, and flashcards.

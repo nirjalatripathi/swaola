@@ -1,0 +1,200 @@
+# Swaola – System Architecture
+
+## 1. Architecture Overview
+
+Swaola will use a modular full-stack architecture.
+
+The application consists of five major parts:
+
+1. Frontend – User interface.
+2. Backend – Application logic and API.
+3. Database – Stores users, workspaces, documents, and conversations.
+4. File Storage – Stores uploaded PDF files.
+5. AI and RAG Pipeline – Processes documents and generates answers.
+
+## 2. High-Level Architecture
+
+```text
+                STUDENT
+                   |
+                   v
+          REACT FRONTEND
+          (TypeScript)
+                   |
+             HTTP / API
+                   |
+                   v
+          NODE.JS BACKEND
+             (Express)
+                   |
+       +-----------+-----------+
+       |           |           |
+       v           v           v
+   MongoDB     File Storage   AI Services
+   Atlas       (PDF Files)    (External API)
+       |                       |
+       v                       v
+   Vector Search          LLM Response
+       |
+       v
+   Relevant Document Chunks
+       |
+       +----------> Backend
+                       |
+                       v
+                  Frontend
+                       |
+                       v
+                  AI Answer
+                with Citations
+```
+
+## 3. Frontend Architecture
+
+Technology: React, TypeScript, Tailwind CSS.
+
+Responsibilities:
+- Display the application interface.
+- Handle user registration and login.
+- Display the dashboard and workspaces.
+- Upload PDF documents.
+- Display document processing status.
+- Provide the AI chat interface.
+- Display answers and page citations.
+- Show conversation history.
+
+The frontend communicates with the backend through REST APIs.
+
+The frontend must never directly access database credentials or private AI API keys.
+
+## 4. Backend Architecture
+
+Technology: Node.js, Express.js, TypeScript.
+
+The backend manages application logic.
+
+Main responsibilities:
+- Authentication and authorization.
+- Workspace management.
+- PDF upload and validation.
+- PDF text extraction.
+- Text chunking.
+- Embedding generation.
+- Vector search.
+- AI API communication.
+- Conversation management.
+- Citation generation.
+
+The backend will use a modular structure with separate routes, controllers, models, middleware, and services.
+
+## 5. Database Architecture
+
+Technology: MongoDB Atlas.
+
+The database will contain these main collections:
+
+- Users
+- Workspaces
+- Documents
+- DocumentChunks
+- Conversations
+- Messages
+
+MongoDB Atlas Vector Search will be used to retrieve relevant document chunks based on semantic similarity.
+
+Every private resource must be associated with its owner.
+
+## 6. File Storage Architecture
+
+Uploaded PDF files will be stored in cloud-based file storage.
+
+MongoDB will store file metadata and storage references rather than the actual PDF binary content.
+
+The backend will control access to stored files.
+
+## 7. AI and RAG Architecture
+
+The RAG pipeline has two main stages.
+
+### Stage A: Document Processing
+
+1. Receive uploaded PDF.
+2. Validate the PDF.
+3. Store the original file.
+4. Extract text and page numbers.
+5. Divide text into manageable chunks.
+6. Generate embeddings for each chunk.
+7. Store chunks and embeddings in MongoDB.
+
+### Stage B: Question Answering
+
+1. Receive the student's question.
+2. Generate an embedding for the question.
+3. Search for relevant chunks.
+4. Filter results by authenticated user and workspace.
+5. Send relevant content and the question to the LLM API.
+6. Generate an answer using the retrieved context.
+7. Attach citations referencing the source documents and pages.
+8. Save the conversation and return the response.
+
+## 8. Authentication and Security
+
+- JWT-based authentication.
+- Password hashing.
+- Protected API routes.
+- Request validation.
+- File upload validation.
+- User-level data isolation.
+- Environment variables for secrets.
+- Authorization checks on every private resource.
+
+The backend will determine the authenticated user from the verified token. It will not trust a user ID supplied by the frontend.
+
+## 9. API Communication
+
+The frontend will communicate with the backend using REST endpoints.
+
+Example:
+
+```text
+POST /api/auth/register
+POST /api/auth/login
+GET  /api/auth/me
+
+GET  /api/workspaces
+POST /api/workspaces
+
+POST /api/workspaces/:id/documents
+GET  /api/workspaces/:id/documents
+
+POST /api/workspaces/:id/chat
+
+GET  /api/conversations
+GET  /api/conversations/:id
+```
+
+Long-running PDF processing will happen asynchronously rather than keeping the upload request open until all AI processing is complete.
+
+## 10. Deployment Architecture
+
+Initial deployment plan:
+
+- Frontend: Vercel.
+- Backend: Render.
+- Database: MongoDB Atlas.
+- PDF Storage: Cloud-based storage provider.
+- AI: External API provider.
+
+Deployment configuration will be finalized after the local MVP works successfully.
+
+## 11. Architecture Principles
+
+- Keep frontend and backend separate.
+- Use TypeScript for maintainability.
+- Keep business logic inside services.
+- Keep controllers focused on HTTP requests and responses.
+- Validate inputs.
+- Protect user data.
+- Keep AI providers replaceable.
+- Write reusable and testable code.
+- Avoid unnecessary complexity during the MVP.
