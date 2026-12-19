@@ -1,10 +1,13 @@
+
 import mongoose, { Document, Schema } from "mongoose";
 
 export interface IUser extends Document {
     name: string;
     email: string;
-    password: string;
+    passwordHash: string;
+    preferredLanguage: "en" | "ne";
     createdAt: Date;
+    updatedAt: Date;
 }
 
 const userSchema = new Schema<IUser>(
@@ -23,10 +26,16 @@ const userSchema = new Schema<IUser>(
             trim: true,
         },
 
-        password: {
+        passwordHash: {
             type: String,
             required: true,
             select: false,
+        },
+
+        preferredLanguage: {
+            type: String,
+            enum: ["en", "ne"],
+            default: "en",
         },
     },
     {
