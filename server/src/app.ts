@@ -6,14 +6,17 @@ import authRoutes from "./routes/auth.routes.js";
 
 const app = express();
 
+// Security middleware
 app.use(helmet());
 
+// CORS configuration
 app.use(
     cors({
         origin: process.env.CLIENT_URL || "http://localhost:5173",
     })
 );
 
+// Parse incoming JSON data
 app.use(express.json({ limit: "10kb" }));
 
 // Authentication routes
@@ -52,6 +55,15 @@ app.use((
         res.status(409).json({
             success: false,
             message: "Email is already registered",
+        });
+        return;
+    }
+
+    // Handle invalid login credentials
+    if (err.message === "Invalid email or password") {
+        res.status(401).json({
+            success: false,
+            message: "Invalid email or password",
         });
         return;
     }

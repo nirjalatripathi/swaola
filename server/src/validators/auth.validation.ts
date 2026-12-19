@@ -1,6 +1,7 @@
 
 import { z } from "zod";
 
+// Registration validation
 export const registerSchema = z.object({
     name: z
         .string()
@@ -26,3 +27,18 @@ export const registerSchema = z.object({
 });
 
 export type RegisterInput = z.infer<typeof registerSchema>;
+
+// Login validation
+export const loginSchema = z.object({
+    email: z
+        .string()
+        .trim()
+        .email("Please provide a valid email address")
+        .toLowerCase(),
+
+    password: z
+        .string()
+        .min(1, "Password is required"),
+});
+
+export type LoginInput = z.infer<typeof loginSchema>;
