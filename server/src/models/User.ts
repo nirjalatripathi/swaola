@@ -6,6 +6,7 @@ export interface IUser extends Document {
     email: string;
     passwordHash: string;
     preferredLanguage: "en" | "ne";
+    tokenVersion: number;
     createdAt: Date;
     updatedAt: Date;
 }
@@ -36,6 +37,12 @@ const userSchema = new Schema<IUser>(
             type: String,
             enum: ["en", "ne"],
             default: "en",
+        },
+
+        tokenVersion: {
+            type: Number,
+            default: 0,
+            min: 0,
         },
     },
     {

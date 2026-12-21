@@ -2,6 +2,7 @@
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import User from "../models/User.js";
+import AppError from "../utils/AppError.js";
 
 interface RegisterInput {
     name: string;
@@ -86,10 +87,16 @@ export const loginUser = async (input: LoginInput) => {
     }
 
     // Generate JWT token
+    const expiresIn = (process.env.JWT_EXPIRES_IN ||
+        "1d") as jwt.SignOptions["expiresIn"];
+
     const token = jwt.sign(
-        { userId: user._id.toString() },
+        {
+            userId: user._id.toString(),
+            tokenVersion: user.tokenVersion ?? 0,
+        },
         jwtSecret,
-        { expiresIn: "1d" }
+        { expiresIn }
     );
 
     // Return token and safe user information
@@ -110,7 +117,7 @@ export const getCurrentUser = async (userId: string) => {
     const user = await User.findById(userId);
 
     if (!user) {
-        throw new Error("User not found");
+        throw new AppError("User not found", 404);
     }
 
     // Return safe user information

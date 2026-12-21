@@ -3,6 +3,8 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import authRoutes from "./routes/auth.routes.js";
+import userRoutes from "./routes/user.routes.js";
+import AppError from "./utils/AppError.js";
 
 const app = express();
 
@@ -22,6 +24,9 @@ app.use(express.json({ limit: "10kb" }));
 // Authentication routes
 app.use("/api/auth", authRoutes);
 
+// User management routes
+app.use("/api/users", userRoutes);
+
 // Health check
 app.get("/api/health", (_req, res) => {
     res.status(200).json({
@@ -40,21 +45,69 @@ app.use((_req, res) => {
 
 // Centralized error handler
 app.use((
-    err: Error & { code?: number },
+    err: Error & {
+        code?: number;
+        status?: number;
+        keyPattern?: Record<string, unknown>;
+    },
     _req: express.Request,
     res: express.Response,
     _next: express.NextFunction
 ) => {
     console.error(err);
 
-    // Handle duplicate email errors
-    if (
-        err.message === "Email is already registered" ||
-        err.code === 11000
-    ) {
+    // Handle malformed JSON bodies
+    if (err instanceof SyntaxError && err.status === 400) {
+        res.status(400).json({
+            success: false,
+            message: "Invalid JSON payload",
+        });
+        return;
+    }
+
+    // Handle operational application errors
+    if (err instanceof AppError) {
+        res.status(err.statusCode).json({
+            success: false,
+            message: err.message,
+        });
+        return;
+    }
+
+    // Handle invalid MongoDB ObjectId errors
+    if (err.name === "CastError") {
+        res.status(400).json({
+            success: false,
+            message: "Invalid resource identifier",
+        });
+        return;
+    }
+
+    // Handle Mongoose schema validation errors
+    if (err.name === "ValidationError") {
+        res.status(400).json({
+            success: false,
+            message: err.message,
+        });
+        return;
+    }
+
+    // Handle duplicate email or unique key errors
+    if (err.message === "Email is already registered") {
         res.status(409).json({
             success: false,
             message: "Email is already registered",
+        });
+        return;
+    }
+
+    if (err.code === 11000) {
+        const message = err.keyPattern?.email
+            ? "Email is already registered"
+            : "Duplicate resource already exists";
+        res.status(409).json({
+            success: false,
+            message,
         });
         return;
     }
