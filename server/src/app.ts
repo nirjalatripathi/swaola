@@ -5,6 +5,7 @@ import helmet from "helmet";
 import authRoutes from "./routes/auth.routes.js";
 import userRoutes from "./routes/user.routes.js";
 import workspaceRoutes from "./routes/workspace.routes.js";
+import documentRoutes from "./routes/document.routes.js";
 import AppError from "./utils/AppError.js";
 
 const app = express();
@@ -30,6 +31,9 @@ app.use("/api/users", userRoutes);
 
 // Workspace routes
 app.use("/api/workspaces", workspaceRoutes);
+
+// Document routes
+app.use("/api/documents", documentRoutes);
 
 // Health check
 app.get("/api/health", (_req, res) => {

@@ -1,5 +1,7 @@
 import mongoose from "mongoose";
 import Workspace, { IWorkspace } from "../models/Workspace.js";
+import DocumentModel from "../models/Document.js";
+import { storageService } from "./storage.service.js";
 import AppError from "../utils/AppError.js";
 import {
     CreateWorkspaceInput,
@@ -112,12 +114,20 @@ export const updateWorkspace = async (
     return formatWorkspace(workspace);
 };
 
-// Delete a workspace owned by the authenticated user
+// Delete a workspace owned by the authenticated user along with its documents
 export const deleteWorkspace = async (
     workspaceId: string,
     ownerId: string
 ): Promise<void> => {
     await verifyWorkspaceOwnership(workspaceId, ownerId);
+
+    // Find only documents belonging to this workspace and owner
+    const workspaceDocs = await DocumentModel.find({
+        workspaceId,
+        ownerId,
+    }).select("storageKey");
+
+    await DocumentModel.deleteMany({ workspaceId, ownerId });
 
     const deleted = await Workspace.findOneAndDelete({
         _id: workspaceId,
@@ -127,4 +137,8 @@ export const deleteWorkspace = async (
     if (!deleted) {
         throw new AppError("Workspace not found", 404);
     }
+
+    await Promise.all(
+        workspaceDocs.map((doc) => storageService.deleteFile(doc.storageKey))
+    );
 };

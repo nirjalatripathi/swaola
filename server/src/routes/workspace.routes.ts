@@ -6,7 +6,12 @@ import {
     update,
     remove,
 } from "../controllers/workspace.controller.js";
+import {
+    uploadDocument,
+    listDocuments,
+} from "../controllers/document.controller.js";
 import protect from "../middleware/auth.middleware.js";
+import { uploadSinglePdf } from "../middleware/upload.middleware.js";
 
 const router = Router();
 
@@ -18,5 +23,9 @@ router.get("/", getAll);
 router.get("/:id", getOne);
 router.patch("/:id", update);
 router.delete("/:id", remove);
+
+// Workspace-scoped document routes
+router.post("/:id/documents", uploadSinglePdf, uploadDocument);
+router.get("/:id/documents", listDocuments);
 
 export default router;
