@@ -106,11 +106,12 @@ Every private resource must be associated with its owner.
 
 ## 6. File Storage Architecture
 
-Uploaded PDF files will be stored in cloud-based file storage.
+Uploaded PDF files are managed behind an `IStorageService` abstraction (`server/src/services/storage.service.ts`).
 
-MongoDB will store file metadata and storage references rather than the actual PDF binary content.
-
-The backend will control access to stored files.
+- In local development, `LocalStorageService` stores files on disk using generated UUID keys (`uploads/<ownerId>/<workspaceId>/<uuid>.pdf`), never trusting original uploaded filenames as storage paths.
+- In production deployment, this interface can be swapped for cloud-based object storage (such as Cloudflare R2 or AWS S3) without changing controllers or PDF processing logic.
+- MongoDB stores file metadata and `storageKey` references rather than the actual PDF binary content.
+- The backend controls access to stored files and verifies workspace/document ownership before every operation.
 
 ## 7. AI and RAG Architecture
 
@@ -157,20 +158,29 @@ The frontend will communicate with the backend using REST endpoints.
 Example:
 
 ```text
-POST /api/auth/register
-POST /api/auth/login
-GET  /api/auth/me
+POST   /api/auth/register
+POST   /api/auth/login
+GET    /api/auth/me
 
-GET  /api/workspaces
-POST /api/workspaces
+PATCH  /api/users/me
+PATCH  /api/users/me/password
 
-POST /api/workspaces/:id/documents
-GET  /api/workspaces/:id/documents
+POST   /api/workspaces
+GET    /api/workspaces
+GET    /api/workspaces/:id
+PATCH  /api/workspaces/:id
+DELETE /api/workspaces/:id
 
-POST /api/workspaces/:id/chat
+POST   /api/workspaces/:id/documents
+GET    /api/workspaces/:id/documents
+GET    /api/documents/:id
+DELETE /api/documents/:id
+POST   /api/documents/:id/process
+GET    /api/documents/:id/chunks
 
-GET  /api/conversations
-GET  /api/conversations/:id
+POST   /api/workspaces/:id/chat        (planned)
+GET    /api/conversations              (planned)
+GET    /api/conversations/:id          (planned)
 ```
 
 Long-running PDF processing will happen asynchronously rather than keeping the upload request open until all AI processing is complete.
