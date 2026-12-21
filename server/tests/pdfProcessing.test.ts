@@ -1,0 +1,369 @@
+import { describe, it, before, after, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import type { AddressInfo } from "node:net";
+import jwt from "jsonwebtoken";
+import mongoose from "mongoose";
+import app from "../src/app.js";
+import User from "../src/models/User.js";
+import DocumentModel from "../src/models/Document.js";
+import DocumentChunk from "../src/models/DocumentChunk.js";
+import {
+    LocalStorageService,
+    storageService,
+} from "../src/services/storage.service.js";
+import { extractTextFromPdfBuffer } from "../src/services/pdfExtraction.service.js";
+import { processDocument } from "../src/services/pdfProcessing.service.js";
+import { chunkExtractedPages } from "../src/utils/textChunker.js";
+
+// Build a valid multi-page PDF buffer with exact xref byte offsets
+const buildMinimalPdf = (pageTexts: string[]): Buffer => {
+    const objects: string[] = [];
+    const pageObjNums: number[] = [];
+
+    // 1: Catalog, 2: Pages, 3: Font
+    objects.push("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    objects.push(""); // Placeholder for Pages object
+    objects.push(
+        "3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n"
+    );
+
+    for (let i = 0; i < pageTexts.length; i++) {
+        const pageObjNum = 4 + i * 2;
+        const contentObjNum = 5 + i * 2;
+        pageObjNums.push(pageObjNum);
+
+        const escaped = pageTexts[i]
+            .replace(/\\/g, "\\\\")
+            .replace(/\(/g, "\\(")
+            .replace(/\)/g, "\\)");
+        const streamBody = escaped
+            ? `BT\n/F1 12 Tf\n72 720 Td\n(${escaped}) Tj\nET\n`
+            : "";
+
+        objects.push(
+            `${pageObjNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObjNum} 0 R >>\nendobj\n`
+        );
+        objects.push(
+            `${contentObjNum} 0 obj\n<< /Length ${Buffer.byteLength(streamBody, "ascii")} >>\nstream\n${streamBody}endstream\nendobj\n`
+        );
+    }
+
+    const kidsList = pageObjNums.map((num) => `${num} 0 R`).join(" ");
+    objects[1] = `2 0 obj\n<< /Type /Pages /Kids [${kidsList}] /Count ${pageObjNums.length} >>\nendobj\n`;
+
+    let pdfContent = "%PDF-1.4\n";
+    const offsets: number[] = [0];
+
+    for (const obj of objects) {
+        offsets.push(Buffer.byteLength(pdfContent, "ascii"));
+        pdfContent += obj;
+    }
+
+    const xrefOffset = Buffer.byteLength(pdfContent, "ascii");
+    pdfContent += `xref\n0 ${offsets.length}\n`;
+    pdfContent += "0000000000 65535 f \n";
+    for (let i = 1; i < offsets.length; i++) {
+        pdfContent += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+    }
+
+    pdfContent += `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+    return Buffer.from(pdfContent, "ascii");
+};
+
+describe("Phase D: PDF Extraction & Chunking", () => {
+    let server: http.Server;
+    let baseUrl: string;
+    let tempUploadDir: string;
+    const originalJwtSecret = process.env.JWT_SECRET;
+    const originalUserFindById = User.findById;
+    const originalDocFindById = DocumentModel.findById;
+    const originalChunkDeleteMany = DocumentChunk.deleteMany;
+    const originalChunkInsertMany = DocumentChunk.insertMany;
+    const originalChunkFind = DocumentChunk.find;
+    const originalChunkCount = DocumentChunk.countDocuments;
+    const originalReadFile = storageService.readFile;
+
+    before(async () => {
+        process.env.JWT_SECRET = "test-secret-key-for-pdf-processing-tests";
+        tempUploadDir = await fs.mkdtemp(
+            path.join(os.tmpdir(), "swaola-pdf-proc-")
+        );
+        server = app.listen(0);
+        await new Promise<void>((resolve) => {
+            server.once("listening", () => resolve());
+        });
+        const address = server.address() as AddressInfo;
+        baseUrl = `http://127.0.0.1:${address.port}`;
+    });
+
+    afterEach(() => {
+        User.findById = originalUserFindById;
+        DocumentModel.findById = originalDocFindById;
+        DocumentChunk.deleteMany = originalChunkDeleteMany;
+        DocumentChunk.insertMany = originalChunkInsertMany;
+        DocumentChunk.find = originalChunkFind;
+        DocumentChunk.countDocuments = originalChunkCount;
+        storageService.readFile = originalReadFile;
+    });
+
+    after(async () => {
+        process.env.JWT_SECRET = originalJwtSecret;
+        await fs.rm(tempUploadDir, { recursive: true, force: true });
+        await new Promise<void>((resolve, reject) => {
+            server.close((err) => (err ? reject(err) : resolve()));
+        });
+    });
+
+    it("extracts text per page while preserving original page numbers", async () => {
+        const pdfBuffer = buildMinimalPdf([
+            "Page one covers operating system processes and threads.",
+            "Page two explains virtual memory and paging tables.",
+        ]);
+
+        const extracted = await extractTextFromPdfBuffer(pdfBuffer);
+        assert.equal(extracted.pageCount, 2);
+        assert.equal(extracted.pages.length, 2);
+        assert.equal(extracted.pages[0].pageNumber, 1);
+        assert.match(extracted.pages[0].text, /operating system processes/i);
+        assert.equal(extracted.pages[1].pageNumber, 2);
+        assert.match(extracted.pages[1].text, /virtual memory/i);
+    });
+
+    it("rejects empty (no text) and corrupted PDFs cleanly", async () => {
+        const blankPdf = buildMinimalPdf(["", "   "]);
+        await assert.rejects(
+            () => extractTextFromPdfBuffer(blankPdf),
+            /no extractable text/i
+        );
+
+        const corruptPdf = Buffer.from("%PDF-1.4\n%%%corrupted_data%%%", "ascii");
+        await assert.rejects(
+            () => extractTextFromPdfBuffer(corruptPdf),
+            /Unable to read PDF file/i
+        );
+    });
+
+    it("chunks extracted pages with overlap while preserving pageNumber and sequential chunkIndex", () => {
+        const longPage1 = Array.from(
+            { length: 12 },
+            (_, idx) => `Sentence ${idx + 1} on page one explains database normalization.`
+        ).join(" ");
+        const page2 = "Short summary on page two about B-tree indexes.";
+
+        const chunks = chunkExtractedPages(
+            [
+                { pageNumber: 1, text: longPage1 },
+                { pageNumber: 2, text: page2 },
+            ],
+            { chunkSize: 180, chunkOverlap: 30 }
+        );
+
+        assert.equal(chunks.length > 2, true);
+        chunks.forEach((chunk, index) => {
+            assert.equal(chunk.chunkIndex, index);
+            assert.equal(chunk.text.length > 0, true);
+        });
+
+        const pageOneChunks = chunks.filter((c) => c.pageNumber === 1);
+        const pageTwoChunks = chunks.filter((c) => c.pageNumber === 2);
+        assert.equal(pageOneChunks.length >= 2, true);
+        assert.equal(pageTwoChunks.length, 1);
+        assert.match(pageTwoChunks[0].text, /B-tree indexes/);
+    });
+
+    it("processes a stored PDF, persists chunks, prevents duplicate processing, and records failed status on bad PDF", async () => {
+        const localStore = new LocalStorageService(tempUploadDir);
+        const ownerId = new mongoose.Types.ObjectId();
+        const workspaceId = new mongoose.Types.ObjectId();
+        const docId = new mongoose.Types.ObjectId();
+
+        const validPdf = buildMinimalPdf([
+            "Discrete mathematics induction proof.",
+            "Graph theory shortest path algorithms.",
+        ]);
+        const { storageKey } = await localStore.saveFile({
+            buffer: validPdf,
+            ownerId: ownerId.toString(),
+            workspaceId: workspaceId.toString(),
+        });
+
+        const fakeDoc = {
+            _id: docId,
+            workspaceId,
+            ownerId,
+            originalName: "math-notes.pdf",
+            storageKey,
+            mimeType: "application/pdf",
+            fileSize: validPdf.length,
+            status: "uploaded" as "uploaded" | "processing" | "completed" | "failed",
+            pageCount: 0,
+            errorMessage: null as string | null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            save: async () => fakeDoc,
+        };
+
+        let insertedChunks: Array<Record<string, unknown>> = [];
+        DocumentModel.findById = (async () => fakeDoc) as unknown as typeof DocumentModel.findById;
+        DocumentChunk.deleteMany = (async () => ({
+            deletedCount: 0,
+        })) as unknown as typeof DocumentChunk.deleteMany;
+        DocumentChunk.insertMany = (async (docs: Array<Record<string, unknown>>) => {
+            insertedChunks = docs;
+            return docs;
+        }) as unknown as typeof DocumentChunk.insertMany;
+
+        const result = await processDocument(docId.toString(), ownerId.toString(), {
+            storage: localStore,
+        });
+
+        assert.equal(result.document.status, "completed");
+        assert.equal(result.document.pageCount, 2);
+        assert.equal(result.chunkCount, 2);
+        assert.equal(insertedChunks.length, 2);
+        assert.equal(insertedChunks[0].pageNumber, 1);
+        assert.equal(insertedChunks[1].pageNumber, 2);
+        assert.equal(insertedChunks[0].documentId, docId);
+        assert.equal(insertedChunks[0].workspaceId, workspaceId);
+        assert.equal(insertedChunks[0].ownerId, ownerId);
+
+        // Reprocessing an already completed document is prevented without force
+        await assert.rejects(
+            () =>
+                processDocument(docId.toString(), ownerId.toString(), {
+                    storage: localStore,
+                }),
+            /already been processed/i
+        );
+
+        // Failed PDF marks status as "failed" with errorMessage
+        const emptyPdf = buildMinimalPdf(["   "]);
+        const emptyUpload = await localStore.saveFile({
+            buffer: emptyPdf,
+            ownerId: ownerId.toString(),
+            workspaceId: workspaceId.toString(),
+        });
+        fakeDoc.status = "uploaded";
+        fakeDoc.storageKey = emptyUpload.storageKey;
+
+        await assert.rejects(
+            () =>
+                processDocument(docId.toString(), ownerId.toString(), {
+                    storage: localStore,
+                }),
+            /no extractable text/i
+        );
+        assert.equal(fakeDoc.status, "failed");
+        assert.match(fakeDoc.errorMessage ?? "", /no extractable text/i);
+    });
+
+    it("supports HTTP process and chunk-listing routes with ownership enforcement", async () => {
+        const ownerId = new mongoose.Types.ObjectId();
+        const otherId = new mongoose.Types.ObjectId();
+        const workspaceId = new mongoose.Types.ObjectId();
+        const docId = new mongoose.Types.ObjectId();
+        const token = jwt.sign(
+            { userId: ownerId.toString(), tokenVersion: 0 },
+            process.env.JWT_SECRET!
+        );
+
+        User.findById = (() => ({
+            select: async () => ({ _id: ownerId, tokenVersion: 0 }),
+        })) as unknown as typeof User.findById;
+
+        const pdfBytes = buildMinimalPdf(["HTTP endpoint page one content."]);
+        storageService.readFile = async () => pdfBytes;
+
+        const fakeDoc = {
+            _id: docId,
+            workspaceId,
+            ownerId,
+            originalName: "http-test.pdf",
+            storageKey: "u/w/test.pdf",
+            mimeType: "application/pdf",
+            fileSize: pdfBytes.length,
+            status: "uploaded" as "uploaded" | "processing" | "completed" | "failed",
+            pageCount: 0,
+            errorMessage: null as string | null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            save: async () => fakeDoc,
+        };
+
+        DocumentModel.findById = (async () => fakeDoc) as unknown as typeof DocumentModel.findById;
+        DocumentChunk.deleteMany = (async () => ({
+            deletedCount: 0,
+        })) as unknown as typeof DocumentChunk.deleteMany;
+        DocumentChunk.insertMany = (async (docs: Array<Record<string, unknown>>) =>
+            docs) as unknown as typeof DocumentChunk.insertMany;
+
+        const procRes = await fetch(
+            `${baseUrl}/api/documents/${docId.toString()}/process`,
+            {
+                method: "POST",
+                headers: { Authorization: `Bearer ${token}` },
+            }
+        );
+        assert.equal(procRes.status, 200);
+        const procBody = (await procRes.json()) as {
+            chunkCount: number;
+            document: { status: string; pageCount: number };
+        };
+        assert.equal(procBody.document.status, "completed");
+        assert.equal(procBody.document.pageCount, 1);
+        assert.equal(procBody.chunkCount, 1);
+
+        // Second process without force returns 409
+        const dupProcRes = await fetch(
+            `${baseUrl}/api/documents/${docId.toString()}/process`,
+            {
+                method: "POST",
+                headers: { Authorization: `Bearer ${token}` },
+            }
+        );
+        assert.equal(dupProcRes.status, 409);
+
+        // List chunks
+        DocumentChunk.find = (() => ({
+            sort: () => ({
+                skip: () => ({
+                    limit: async () => [
+                        {
+                            _id: new mongoose.Types.ObjectId(),
+                            documentId: docId,
+                            workspaceId,
+                            chunkIndex: 0,
+                            pageNumber: 1,
+                            text: "HTTP endpoint page one content.",
+                            createdAt: new Date(),
+                        },
+                    ],
+                }),
+            }),
+        })) as unknown as typeof DocumentChunk.find;
+        DocumentChunk.countDocuments = (async () => 1) as unknown as typeof DocumentChunk.countDocuments;
+
+        const chunksRes = await fetch(
+            `${baseUrl}/api/documents/${docId.toString()}/chunks?page=1&limit=10`,
+            { headers: { Authorization: `Bearer ${token}` } }
+        );
+        assert.equal(chunksRes.status, 200);
+        const chunksBody = (await chunksRes.json()) as {
+            chunks: Array<{ pageNumber: number; text: string }>;
+        };
+        assert.equal(chunksBody.chunks.length, 1);
+        assert.equal(chunksBody.chunks[0].pageNumber, 1);
+
+        // Foreign user is blocked with 403
+        fakeDoc.ownerId = otherId;
+        const forbiddenRes = await fetch(
+            `${baseUrl}/api/documents/${docId.toString()}/chunks`,
+            { headers: { Authorization: `Bearer ${token}` } }
+        );
+        assert.equal(forbiddenRes.status, 403);
+    });
+});

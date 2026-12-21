@@ -24,8 +24,9 @@ Stores registered user information.
 | _id | ObjectId | Unique user ID |
 | name | String | User's full name |
 | email | String | Unique email address |
-| passwordHash | String | Hashed password |
-| preferredLanguage | String | English or Nepali |
+| passwordHash | String | Hashed password (`select: false`) |
+| preferredLanguage | String | `"en"` (English) or `"ne"` (Nepali) |
+| tokenVersion | Number | Incremented on password change to invalidate older JWTs |
 | createdAt | Date | Account creation date |
 | updatedAt | Date | Last update date |
 
@@ -196,7 +197,8 @@ The following indexes will improve lookup performance:
 ### Messages
 - Index on conversationId and createdAt.
 
-The exact vector index configuration will depend on the selected embedding model.
+- `DocumentChunks` includes a `chunkIndex` index (`{ documentId: 1, chunkIndex: 1 }`) for ordered chunk retrieval, and `Workspaces` includes `{ ownerId: 1, updatedAt: -1 }` for paginated workspace listing.
+- The `embedding` array on `DocumentChunks` defaults to `[]` until the vector embedding pipeline is added, and the exact vector index configuration will depend on the selected embedding model.
 
 ## 10. Data Security
 
