@@ -5,7 +5,16 @@ import {
     getDocumentById,
     deleteDocument,
 } from "../services/document.service.js";
-import { documentListQuerySchema } from "../validators/document.validation.js";
+import {
+    processDocument,
+    scheduleDocumentProcessing,
+    getDocumentChunks,
+} from "../services/pdfProcessing.service.js";
+import {
+    documentListQuerySchema,
+    processDocumentQuerySchema,
+    chunkListQuerySchema,
+} from "../validators/document.validation.js";
 import { sendValidationError } from "../utils/validation.js";
 
 // Upload a PDF document to a workspace
@@ -23,6 +32,8 @@ export const uploadDocument = async (
             ownerId,
             req.file
         );
+
+        scheduleDocumentProcessing(document.id.toString(), ownerId);
 
         res.status(201).json({
             success: true,
@@ -105,6 +116,73 @@ export const remove = async (
         res.status(200).json({
             success: true,
             message: "Document deleted successfully",
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// Trigger PDF text extraction and chunking for a document
+export const processOne = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
+    try {
+        const queryResult = processDocumentQuerySchema.safeParse(req.query);
+
+        if (!queryResult.success) {
+            sendValidationError(res, queryResult.error);
+            return;
+        }
+
+        const ownerId = res.locals.userId as string;
+        const documentId = req.params.id as string;
+
+        const result = await processDocument(documentId, ownerId, {
+            force: queryResult.data.force,
+        });
+
+        res.status(200).json({
+            success: true,
+            message: "Document processed successfully",
+            document: result.document,
+            chunkCount: result.chunkCount,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// List extracted chunks for an owned document
+export const getChunks = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
+    try {
+        const queryResult = chunkListQuerySchema.safeParse(req.query);
+
+        if (!queryResult.success) {
+            sendValidationError(res, queryResult.error);
+            return;
+        }
+
+        const ownerId = res.locals.userId as string;
+        const documentId = req.params.id as string;
+
+        const result = await getDocumentChunks(
+            documentId,
+            ownerId,
+            queryResult.data.page,
+            queryResult.data.limit
+        );
+
+        res.status(200).json({
+            success: true,
+            message: "Document chunks fetched successfully",
+            chunks: result.chunks,
+            pagination: result.pagination,
         });
     } catch (error) {
         next(error);

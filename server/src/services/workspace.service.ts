@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Workspace, { IWorkspace } from "../models/Workspace.js";
 import DocumentModel from "../models/Document.js";
+import DocumentChunk from "../models/DocumentChunk.js";
 import { storageService } from "./storage.service.js";
 import AppError from "../utils/AppError.js";
 import {
@@ -127,6 +128,7 @@ export const deleteWorkspace = async (
         ownerId,
     }).select("storageKey");
 
+    await DocumentChunk.deleteMany({ workspaceId, ownerId });
     await DocumentModel.deleteMany({ workspaceId, ownerId });
 
     const deleted = await Workspace.findOneAndDelete({

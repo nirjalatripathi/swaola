@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import DocumentModel, { IDocument } from "../models/Document.js";
+import DocumentChunk from "../models/DocumentChunk.js";
 import AppError from "../utils/AppError.js";
 import {
     sanitizeOriginalFilename,
@@ -135,6 +136,8 @@ export const deleteDocument = async (
     storage: IStorageService = storageService
 ): Promise<void> => {
     const doc = await verifyDocumentOwnership(documentId, ownerId);
+
+    await DocumentChunk.deleteMany({ documentId, ownerId });
 
     const deleted = await DocumentModel.findOneAndDelete({
         _id: documentId,
