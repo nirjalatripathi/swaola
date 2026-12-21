@@ -4,6 +4,7 @@ import cors from "cors";
 import helmet from "helmet";
 import authRoutes from "./routes/auth.routes.js";
 import userRoutes from "./routes/user.routes.js";
+import workspaceRoutes from "./routes/workspace.routes.js";
 import AppError from "./utils/AppError.js";
 
 const app = express();
@@ -26,6 +27,9 @@ app.use("/api/auth", authRoutes);
 
 // User management routes
 app.use("/api/users", userRoutes);
+
+// Workspace routes
+app.use("/api/workspaces", workspaceRoutes);
 
 // Health check
 app.get("/api/health", (_req, res) => {
