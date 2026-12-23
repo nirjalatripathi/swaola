@@ -72,6 +72,8 @@ Stores metadata about uploaded PDF files.
 | status | String | Processing status |
 | pageCount | Number | Number of PDF pages |
 | errorMessage | String | Processing error, if any |
+| embeddingModel | String | Embedding model used for chunks |
+| embeddingDimensions | Number | Vector dimensions used for chunks |
 | createdAt | Date | Upload date |
 | updatedAt | Date | Last update date |
 
@@ -100,12 +102,15 @@ Each chunk will have its own embedding vector for semantic search.
 | text | String | Extracted text |
 | pageNumber | Number | Source PDF page |
 | embedding | Array of Numbers | Vector representation |
+| embeddingModel | String | Model used to generate embedding |
+| embeddingDimensions | Number | Vector length (default 768) |
+| embeddingUpdatedAt | Date | Timestamp when embedding was stored |
 | createdAt | Date | Creation date |
 
 Important:
 - Preserve the original page number during extraction.
-- Store the embedding model information consistently.
-- Chunk size and embedding dimensions will be finalized during implementation.
+- Store the embedding model information consistently (`gemini-embedding-001`, 768 dimensions).
+- Chunk size defaults to 1000 characters with 150-character overlap.
 
 ## 6. Conversations Collection
 
@@ -197,8 +202,39 @@ The following indexes will improve lookup performance:
 ### Messages
 - Index on conversationId and createdAt.
 
-- `DocumentChunks` includes a `chunkIndex` index (`{ documentId: 1, chunkIndex: 1 }`) for ordered chunk retrieval, and `Workspaces` includes `{ ownerId: 1, updatedAt: -1 }` for paginated workspace listing.
-- The `embedding` array on `DocumentChunks` defaults to `[]` until the vector embedding pipeline is added, and the exact vector index configuration will depend on the selected embedding model.
+- `DocumentChunks` includes `{ ownerId: 1, workspaceId: 1, documentId: 1 }` and `{ documentId: 1, chunkIndex: 1 }` for filtered and ordered chunk retrieval, and `Workspaces` includes `{ ownerId: 1, updatedAt: -1 }` for paginated workspace listing.
+- **MongoDB Atlas Vector Search Index (Manual Setup Required):**
+  - Collection: `documentchunks`
+  - Index Name: `document_chunks_vector_index` (configurable via `ATLAS_VECTOR_INDEX_NAME`)
+  - Index Type: `vectorSearch`
+  - Vector Field: `embedding` (`numDimensions: 768`, `similarity: "cosine"`)
+  - Filter Fields: `ownerId`, `workspaceId`, `documentId`
+  - Definition file: `server/src/config/atlasVectorIndex.json`
+
+```json
+{
+  "fields": [
+    {
+      "type": "vector",
+      "path": "embedding",
+      "numDimensions": 768,
+      "similarity": "cosine"
+    },
+    {
+      "type": "filter",
+      "path": "ownerId"
+    },
+    {
+      "type": "filter",
+      "path": "workspaceId"
+    },
+    {
+      "type": "filter",
+      "path": "documentId"
+    }
+  ]
+}
+```
 
 ## 10. Data Security
 
