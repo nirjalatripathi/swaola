@@ -20,6 +20,8 @@ export const formatDocument = (doc: IDocument) => ({
     status: doc.status,
     pageCount: doc.pageCount,
     errorMessage: doc.errorMessage,
+    embeddingModel: doc.embeddingModel ?? null,
+    embeddingDimensions: doc.embeddingDimensions ?? null,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
 });
@@ -78,6 +80,8 @@ export const uploadDocumentToWorkspace = async (
             status: "uploaded",
             pageCount: 0,
             errorMessage: null,
+            embeddingModel: null,
+            embeddingDimensions: null,
         });
 
         return formatDocument(doc);

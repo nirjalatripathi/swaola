@@ -16,6 +16,8 @@ export interface IDocument extends Document {
     status: DocumentStatus;
     pageCount: number;
     errorMessage: string | null;
+    embeddingModel: string | null;
+    embeddingDimensions: number | null;
     createdAt: Date;
     updatedAt: Date;
 }
@@ -74,6 +76,17 @@ const documentSchema = new Schema<IDocument>(
         errorMessage: {
             type: String,
             default: null,
+        },
+
+        embeddingModel: {
+            type: String,
+            default: null,
+        },
+
+        embeddingDimensions: {
+            type: Number,
+            default: null,
+            min: 0,
         },
     },
     {

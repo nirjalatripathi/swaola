@@ -8,6 +8,9 @@ export interface IDocumentChunk extends Document {
     text: string;
     pageNumber: number;
     embedding: number[];
+    embeddingModel: string | null;
+    embeddingDimensions: number | null;
+    embeddingUpdatedAt: Date | null;
     createdAt: Date;
 }
 
@@ -54,6 +57,22 @@ const documentChunkSchema = new Schema<IDocumentChunk>(
             type: [Number],
             default: [],
         },
+
+        embeddingModel: {
+            type: String,
+            default: null,
+        },
+
+        embeddingDimensions: {
+            type: Number,
+            default: null,
+            min: 0,
+        },
+
+        embeddingUpdatedAt: {
+            type: Date,
+            default: null,
+        },
     },
     {
         timestamps: { createdAt: true, updatedAt: false },
@@ -61,6 +80,7 @@ const documentChunkSchema = new Schema<IDocumentChunk>(
 );
 
 documentChunkSchema.index({ workspaceId: 1, ownerId: 1 });
+documentChunkSchema.index({ ownerId: 1, workspaceId: 1, documentId: 1 });
 documentChunkSchema.index({ documentId: 1, chunkIndex: 1 });
 
 const DocumentChunk = mongoose.model<IDocumentChunk>(
