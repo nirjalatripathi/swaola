@@ -11,6 +11,7 @@ import {
     listDocuments,
 } from "../controllers/document.controller.js";
 import { searchWorkspace } from "../controllers/search.controller.js";
+import { chatInWorkspaceHandler } from "../controllers/chat.controller.js";
 import protect from "../middleware/auth.middleware.js";
 import { uploadSinglePdf } from "../middleware/upload.middleware.js";
 
@@ -31,5 +32,8 @@ router.get("/:id/documents", listDocuments);
 
 // Semantic search within workspace
 router.post("/:id/search", searchWorkspace);
+
+// RAG chat within workspace
+router.post("/:id/chat", chatInWorkspaceHandler);
 
 export default router;
