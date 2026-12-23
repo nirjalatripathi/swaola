@@ -6,21 +6,27 @@ import {
     formatDocument,
     verifyDocumentOwnership,
 } from "./document.service.js";
+import {
+    EmbeddingService,
+    embeddingService as defaultEmbeddingService,
+} from "./embedding/embedding.service.js";
 import { extractTextFromPdfBuffer } from "./pdfExtraction.service.js";
 import { IStorageService, storageService } from "./storage.service.js";
 
 export interface ProcessDocumentOptions {
     force?: boolean;
     storage?: IStorageService;
+    embeddingService?: EmbeddingService;
 }
 
-// Extract text, split into page-attributed chunks, and persist processing status
+// Extract text, split into page-attributed chunks, generate embeddings, and persist
 export const processDocument = async (
     documentId: string,
     ownerId: string,
     options: ProcessDocumentOptions = {}
 ) => {
     const storage = options.storage ?? storageService;
+    const embedder = options.embeddingService ?? defaultEmbeddingService;
     const doc = await verifyDocumentOwnership(documentId, ownerId);
 
     if (doc.status === "processing") {
@@ -47,6 +53,16 @@ export const processDocument = async (
             );
         }
 
+        const embeddingResult = await embedder.generateBatchEmbeddings(
+            chunks.map((chunk) => chunk.text),
+            {
+                taskType: "RETRIEVAL_DOCUMENT",
+                title: doc.originalName,
+            }
+        );
+
+        const now = new Date();
+
         // Remove any previous chunks before inserting new ones (safe for retries)
         await DocumentChunk.deleteMany({
             documentId: doc._id,
@@ -54,20 +70,25 @@ export const processDocument = async (
         });
 
         await DocumentChunk.insertMany(
-            chunks.map((chunk) => ({
+            chunks.map((chunk, index) => ({
                 documentId: doc._id,
                 workspaceId: doc.workspaceId,
                 ownerId: doc.ownerId,
                 chunkIndex: chunk.chunkIndex,
                 text: chunk.text,
                 pageNumber: chunk.pageNumber,
-                embedding: [],
+                embedding: embeddingResult.embeddings[index],
+                embeddingModel: embeddingResult.model,
+                embeddingDimensions: embeddingResult.dimensions,
+                embeddingUpdatedAt: now,
             }))
         );
 
         doc.status = "completed";
         doc.pageCount = extracted.pageCount;
         doc.errorMessage = null;
+        doc.embeddingModel = embeddingResult.model;
+        doc.embeddingDimensions = embeddingResult.dimensions;
         await doc.save();
 
         return {

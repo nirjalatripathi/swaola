@@ -17,6 +17,8 @@ import {
 } from "../src/services/storage.service.js";
 import { extractTextFromPdfBuffer } from "../src/services/pdfExtraction.service.js";
 import { processDocument } from "../src/services/pdfProcessing.service.js";
+import { EmbeddingService } from "../src/services/embedding/embedding.service.js";
+import { IEmbeddingProvider } from "../src/services/embedding/embeddingProvider.interface.js";
 import { chunkExtractedPages } from "../src/utils/textChunker.js";
 
 // Build a valid multi-page PDF buffer with exact xref byte offsets
@@ -79,6 +81,7 @@ describe("Phase D: PDF Extraction & Chunking", () => {
     let baseUrl: string;
     let tempUploadDir: string;
     const originalJwtSecret = process.env.JWT_SECRET;
+    const originalGeminiKey = process.env.GEMINI_API_KEY;
     const originalUserFindById = User.findById;
     const originalDocFindById = DocumentModel.findById;
     const originalChunkDeleteMany = DocumentChunk.deleteMany;
@@ -101,6 +104,7 @@ describe("Phase D: PDF Extraction & Chunking", () => {
     });
 
     afterEach(() => {
+        process.env.GEMINI_API_KEY = originalGeminiKey;
         User.findById = originalUserFindById;
         DocumentModel.findById = originalDocFindById;
         DocumentChunk.deleteMany = originalChunkDeleteMany;
@@ -217,12 +221,27 @@ describe("Phase D: PDF Extraction & Chunking", () => {
             return docs;
         }) as unknown as typeof DocumentChunk.insertMany;
 
+        const createMockEmbeddingService = () => {
+            const mockProvider: IEmbeddingProvider = {
+                providerName: "gemini",
+                modelName: "gemini-embedding-001",
+                dimensions: 768,
+                embedText: async () => new Array(768).fill(0.1),
+                embedBatch: async (texts: string[]) =>
+                    texts.map((_, i) => new Array(768).fill(0.1 + i * 0.01)),
+            };
+            return new EmbeddingService({ provider: mockProvider, baseDelayMs: 0 });
+        };
+
         const result = await processDocument(docId.toString(), ownerId.toString(), {
             storage: localStore,
+            embeddingService: createMockEmbeddingService(),
         });
 
         assert.equal(result.document.status, "completed");
         assert.equal(result.document.pageCount, 2);
+        assert.equal(result.document.embeddingModel, "gemini-embedding-001");
+        assert.equal(result.document.embeddingDimensions, 768);
         assert.equal(result.chunkCount, 2);
         assert.equal(insertedChunks.length, 2);
         assert.equal(insertedChunks[0].pageNumber, 1);
@@ -230,12 +249,18 @@ describe("Phase D: PDF Extraction & Chunking", () => {
         assert.equal(insertedChunks[0].documentId, docId);
         assert.equal(insertedChunks[0].workspaceId, workspaceId);
         assert.equal(insertedChunks[0].ownerId, ownerId);
+        assert.equal(
+            (insertedChunks[0].embedding as number[]).length,
+            768
+        );
+        assert.equal(insertedChunks[0].embeddingModel, "gemini-embedding-001");
 
         // Reprocessing an already completed document is prevented without force
         await assert.rejects(
             () =>
                 processDocument(docId.toString(), ownerId.toString(), {
                     storage: localStore,
+                    embeddingService: createMockEmbeddingService(),
                 }),
             /already been processed/i
         );
@@ -254,6 +279,7 @@ describe("Phase D: PDF Extraction & Chunking", () => {
             () =>
                 processDocument(docId.toString(), ownerId.toString(), {
                     storage: localStore,
+                    embeddingService: createMockEmbeddingService(),
                 }),
             /no extractable text/i
         );
@@ -277,6 +303,20 @@ describe("Phase D: PDF Extraction & Chunking", () => {
 
         const pdfBytes = buildMinimalPdf(["HTTP endpoint page one content."]);
         storageService.readFile = async () => pdfBytes;
+        process.env.GEMINI_API_KEY = "mock-gemini-key-for-http-test";
+        const originalFetch = globalThis.fetch;
+        globalThis.fetch = (async (input, init) => {
+            const url = typeof input === "string" ? input : input.toString();
+            if (url.includes("generativelanguage.googleapis.com")) {
+                return new Response(
+                    JSON.stringify({
+                        embeddings: [{ values: new Array(768).fill(0.25) }],
+                    }),
+                    { status: 200, headers: { "Content-Type": "application/json" } }
+                );
+            }
+            return originalFetch(input, init);
+        }) as typeof fetch;
 
         const fakeDoc = {
             _id: docId,
@@ -289,6 +329,8 @@ describe("Phase D: PDF Extraction & Chunking", () => {
             status: "uploaded" as "uploaded" | "processing" | "completed" | "failed",
             pageCount: 0,
             errorMessage: null as string | null,
+            embeddingModel: null as string | null,
+            embeddingDimensions: null as number | null,
             createdAt: new Date(),
             updatedAt: new Date(),
             save: async () => fakeDoc,
@@ -301,21 +343,25 @@ describe("Phase D: PDF Extraction & Chunking", () => {
         DocumentChunk.insertMany = (async (docs: Array<Record<string, unknown>>) =>
             docs) as unknown as typeof DocumentChunk.insertMany;
 
-        const procRes = await fetch(
-            `${baseUrl}/api/documents/${docId.toString()}/process`,
-            {
-                method: "POST",
-                headers: { Authorization: `Bearer ${token}` },
-            }
-        );
-        assert.equal(procRes.status, 200);
-        const procBody = (await procRes.json()) as {
-            chunkCount: number;
-            document: { status: string; pageCount: number };
-        };
-        assert.equal(procBody.document.status, "completed");
-        assert.equal(procBody.document.pageCount, 1);
-        assert.equal(procBody.chunkCount, 1);
+        try {
+            const procRes = await fetch(
+                `${baseUrl}/api/documents/${docId.toString()}/process`,
+                {
+                    method: "POST",
+                    headers: { Authorization: `Bearer ${token}` },
+                }
+            );
+            assert.equal(procRes.status, 200);
+            const procBody = (await procRes.json()) as {
+                chunkCount: number;
+                document: { status: string; pageCount: number };
+            };
+            assert.equal(procBody.document.status, "completed");
+            assert.equal(procBody.document.pageCount, 1);
+            assert.equal(procBody.chunkCount, 1);
+        } finally {
+            globalThis.fetch = originalFetch;
+        }
 
         // Second process without force returns 409
         const dupProcRes = await fetch(
