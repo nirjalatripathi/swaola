@@ -117,26 +117,26 @@ Uploaded PDF files are managed behind an `IStorageService` abstraction (`server/
 
 The RAG pipeline has two main stages.
 
-### Stage A: Document Processing
+### Stage A: Document Processing (Implemented)
 
 1. Receive uploaded PDF.
-2. Validate the PDF.
-3. Store the original file.
-4. Extract text and page numbers.
-5. Divide text into manageable chunks.
-6. Generate embeddings for each chunk.
-7. Store chunks and embeddings in MongoDB.
+2. Validate the PDF (extension, MIME type, size limit, `%PDF-` signature).
+3. Store the original file behind `IStorageService`.
+4. Extract text and preserve original page numbers (`pdfjs-dist`).
+5. Divide text into overlapping chunks per page.
+6. Generate 768-dimensional multilingual embeddings (`IEmbeddingProvider` / `GeminiEmbeddingProvider` using `gemini-embedding-001`) in safe batches.
+7. Persist chunks, embeddings, and model metadata in MongoDB, marking the document `completed` only after all embeddings succeed (preserving `failed` status and safe retry on partial failures).
 
-### Stage B: Question Answering
+### Stage B: Semantic Retrieval & Question Answering
 
 1. Receive the student's question.
-2. Generate an embedding for the question.
-3. Search for relevant chunks.
-4. Filter results by authenticated user and workspace.
-5. Send relevant content and the question to the LLM API.
-6. Generate an answer using the retrieved context.
-7. Attach citations referencing the source documents and pages.
-8. Save the conversation and return the response.
+2. Generate a `RETRIEVAL_QUERY` embedding for the question.
+3. Search for top-K relevant chunks using MongoDB Atlas `$vectorSearch` (implemented at `POST /api/workspaces/:id/search`).
+4. Filter results by authenticated `ownerId`, `workspaceId`, and optional `documentId`.
+5. *(Next milestone)* Send relevant content and the question to the LLM API.
+6. *(Next milestone)* Generate an answer using the retrieved context.
+7. *(Next milestone)* Attach citations referencing the source documents and pages.
+8. *(Next milestone)* Save the conversation and return the response.
 
 ## 8. Authentication and Security
 
@@ -173,6 +173,7 @@ DELETE /api/workspaces/:id
 
 POST   /api/workspaces/:id/documents
 GET    /api/workspaces/:id/documents
+POST   /api/workspaces/:id/search
 GET    /api/documents/:id
 DELETE /api/documents/:id
 POST   /api/documents/:id/process

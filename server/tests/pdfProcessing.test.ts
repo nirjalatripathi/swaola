@@ -311,6 +311,131 @@ describe("Phase D: PDF Extraction & Chunking", () => {
         assert.match(fakeDoc.errorMessage ?? "", /no extractable text/i);
     });
 
+    it("handles partial embedding failure safely and reuses already-embedded chunks on retry", async () => {
+        const localStore = new LocalStorageService(tempUploadDir);
+        const ownerId = new mongoose.Types.ObjectId();
+        const workspaceId = new mongoose.Types.ObjectId();
+        const docId = new mongoose.Types.ObjectId();
+
+        const twoPagePdf = buildMinimalPdf([
+            "Page one text about CPU scheduling.",
+            "Page two text about memory paging.",
+        ]);
+        const { storageKey } = await localStore.saveFile({
+            buffer: twoPagePdf,
+            ownerId: ownerId.toString(),
+            workspaceId: workspaceId.toString(),
+        });
+
+        const fakeDoc = {
+            _id: docId,
+            workspaceId,
+            ownerId,
+            originalName: "os-retry.pdf",
+            storageKey,
+            mimeType: "application/pdf",
+            fileSize: twoPagePdf.length,
+            status: "uploaded" as "uploaded" | "processing" | "completed" | "failed",
+            pageCount: 0,
+            errorMessage: null as string | null,
+            embeddingModel: null as string | null,
+            embeddingDimensions: null as number | null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            save: async () => fakeDoc,
+        };
+
+        let storedChunks: Array<Record<string, unknown>> = [];
+        DocumentModel.findById = (async () => fakeDoc) as unknown as typeof DocumentModel.findById;
+        DocumentChunk.deleteMany = (async () => {
+            storedChunks = [];
+            return { deletedCount: 0 };
+        }) as unknown as typeof DocumentChunk.deleteMany;
+        DocumentChunk.insertMany = (async (docs: Array<Record<string, unknown>>) => {
+            storedChunks = docs.map((d) => ({ ...d }));
+            return storedChunks;
+        }) as unknown as typeof DocumentChunk.insertMany;
+        DocumentChunk.bulkWrite = (async (
+            ops: Array<{
+                updateOne: {
+                    filter: { chunkIndex: number };
+                    update: { $set: Record<string, unknown> };
+                };
+            }>
+        ) => {
+            for (const op of ops) {
+                const target = storedChunks.find(
+                    (c) => c.chunkIndex === op.updateOne.filter.chunkIndex
+                );
+                if (target) {
+                    Object.assign(target, op.updateOne.update.$set);
+                }
+            }
+            return { modifiedCount: ops.length };
+        }) as unknown as typeof DocumentChunk.bulkWrite;
+        DocumentChunk.find = (() => ({
+            sort: async () => storedChunks,
+        })) as unknown as typeof DocumentChunk.find;
+
+        const embeddedTexts: string[] = [];
+        let shouldFailSecondBatch = true;
+
+        const partialFailProvider: IEmbeddingProvider = {
+            providerName: "gemini",
+            modelName: "gemini-embedding-001",
+            dimensions: 768,
+            embedText: async () => new Array(768).fill(0.1),
+            embedBatch: async (texts: string[]) => {
+                embeddedTexts.push(...texts);
+                if (shouldFailSecondBatch && embeddedTexts.length > 1) {
+                    throw new Error("Simulated batch 2 failure");
+                }
+                return texts.map(() => new Array(768).fill(0.7));
+            },
+        };
+
+        const embedder = new EmbeddingService({
+            provider: partialFailProvider,
+            batchSize: 1,
+            maxRetries: 0,
+            baseDelayMs: 0,
+        });
+
+        // First attempt fails on batch 2: document stays "failed", batch 1 chunk embedding is saved
+        await assert.rejects(
+            () =>
+                processDocument(docId.toString(), ownerId.toString(), {
+                    storage: localStore,
+                    embeddingService: embedder,
+                    batchSize: 1,
+                }),
+            /Embedding generation failed unexpectedly/
+        );
+        assert.equal(fakeDoc.status, "failed");
+        assert.equal((storedChunks[0].embedding as number[]).length, 768);
+        assert.equal((storedChunks[1].embedding as number[]).length, 0);
+
+        // Retry succeeds and skips chunk 0 (only embeds chunk 1)
+        embeddedTexts.length = 0;
+        shouldFailSecondBatch = false;
+
+        const retryResult = await processDocument(
+            docId.toString(),
+            ownerId.toString(),
+            {
+                storage: localStore,
+                embeddingService: embedder,
+                batchSize: 1,
+            }
+        );
+
+        assert.equal(retryResult.document.status, "completed");
+        assert.equal(embeddedTexts.length, 1);
+        assert.match(embeddedTexts[0], /memory paging/i);
+        assert.equal(storedChunks.length, 2);
+        assert.equal((storedChunks[1].embedding as number[]).length, 768);
+    });
+
     it("supports HTTP process and chunk-listing routes with ownership enforcement", async () => {
         const ownerId = new mongoose.Types.ObjectId();
         const otherId = new mongoose.Types.ObjectId();
