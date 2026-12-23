@@ -127,16 +127,19 @@ The RAG pipeline has two main stages.
 6. Generate 768-dimensional multilingual embeddings (`IEmbeddingProvider` / `GeminiEmbeddingProvider` using `gemini-embedding-001`) in safe batches.
 7. Persist chunks, embeddings, and model metadata in MongoDB, marking the document `completed` only after all embeddings succeed (preserving `failed` status and safe retry on partial failures).
 
-### Stage B: Semantic Retrieval & Question Answering
+### Stage B: Semantic Retrieval & Question Answering (Implemented)
 
-1. Receive the student's question.
-2. Generate a `RETRIEVAL_QUERY` embedding for the question.
-3. Search for top-K relevant chunks using MongoDB Atlas `$vectorSearch` (implemented at `POST /api/workspaces/:id/search`).
-4. Filter results by authenticated `ownerId`, `workspaceId`, and optional `documentId`.
-5. *(Next milestone)* Send relevant content and the question to the LLM API.
-6. *(Next milestone)* Generate an answer using the retrieved context.
-7. *(Next milestone)* Attach citations referencing the source documents and pages.
-8. *(Next milestone)* Save the conversation and return the response.
+1. Receive the student's question (plus optional `conversationId` for follow-ups, `documentId` filter, and `topK`).
+2. Verify workspace (and optional conversation/document) ownership from the verified JWT.
+3. Generate a `RETRIEVAL_QUERY` embedding for the question (with recent user-turn context for short follow-up questions).
+4. Search for top-K relevant chunks using MongoDB Atlas `$vectorSearch` (`POST /api/workspaces/:id/search` and inside `POST /api/workspaces/:id/chat`).
+5. Filter results by authenticated `ownerId`, `workspaceId`, optional `documentId`, and configurable `RAG_MIN_SIMILARITY_SCORE` (default `0.55`).
+6. Short-circuit cleanly when retrieved chunks are empty or below threshold (`insufficientEvidence: true`, `citations: []`).
+7. Send retrieved excerpts, conversation history window (`RAG_HISTORY_LIMIT`), and strict grounding instructions to the replaceable LLM provider (`ILlmProvider` / `GeminiLlmProvider` using `gemini-3.8-flash`, reusing `GEMINI_API_KEY`).
+8. Attach deterministic citations referencing the actual retrieved source documents and page numbers (`documentId`, `documentName`, `pageNumber`, `chunkId`, `score`).
+9. Save the `Conversation` and `Message` records and return the grounded answer and citations.
+
+> **LLM Billing & Quota Note:** `GeminiLlmProvider` reuses `GEMINI_API_KEY`. On Google AI Studio's free tier, requests are subject to per-project RPM/RPD rate limits (`429`) and Google's free-tier data terms; production workloads or higher quotas require Google Cloud billing (`gemini-3.8-flash` paid rates: \$0.75 / 1M input tokens and \$3.75 / 1M output tokens through Dec 31, 2026; \$1.50 / 1M input and \$7.50 / 1M output starting Jan 1, 2027). Do not assume unlimited free usage.
 
 ## 8. Authentication and Security
 
@@ -174,14 +177,15 @@ DELETE /api/workspaces/:id
 POST   /api/workspaces/:id/documents
 GET    /api/workspaces/:id/documents
 POST   /api/workspaces/:id/search
+POST   /api/workspaces/:id/chat
 GET    /api/documents/:id
 DELETE /api/documents/:id
 POST   /api/documents/:id/process
 GET    /api/documents/:id/chunks
 
-POST   /api/workspaces/:id/chat        (planned)
-GET    /api/conversations              (planned)
-GET    /api/conversations/:id          (planned)
+GET    /api/conversations
+GET    /api/conversations/:id
+DELETE /api/conversations/:id
 ```
 
 Long-running PDF processing will happen asynchronously rather than keeping the upload request open until all AI processing is complete.

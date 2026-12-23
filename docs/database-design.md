@@ -135,9 +135,11 @@ Stores individual messages inside conversations.
 |---|---|---|
 | _id | ObjectId | Unique message ID |
 | conversationId | ObjectId | Reference to Conversations |
+| ownerId | ObjectId | Reference to Users |
 | role | String | user or assistant |
 | content | String | Message content |
-| citations | Array | Referenced document pages |
+| citations | Array | Referenced document pages (`documentId`, `documentName`, `pageNumber`, `chunkId`, `score`) |
+| insufficientEvidence | Boolean | True when retrieved context was insufficient to answer |
 | createdAt | Date | Message timestamp |
 
 Example citation structure:
@@ -197,10 +199,12 @@ The following indexes will improve lookup performance:
 - MongoDB Atlas Vector Search index on embedding.
 
 ### Conversations
-- Index on ownerId and updatedAt.
+- Index on `{ ownerId: 1, updatedAt: -1 }`.
+- Compound index on `{ ownerId: 1, workspaceId: 1, updatedAt: -1 }`.
 
 ### Messages
-- Index on conversationId and createdAt.
+- Index on `{ conversationId: 1, createdAt: 1 }`.
+- Compound index on `{ ownerId: 1, conversationId: 1, createdAt: 1 }`.
 
 - `DocumentChunks` includes `{ ownerId: 1, workspaceId: 1, documentId: 1 }` and `{ documentId: 1, chunkIndex: 1 }` for filtered and ordered chunk retrieval, and `Workspaces` includes `{ ownerId: 1, updatedAt: -1 }` for paginated workspace listing.
 - **MongoDB Atlas Vector Search Index (Manual Setup Required):**
