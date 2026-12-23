@@ -84,9 +84,10 @@ describe("Phase D: PDF Extraction & Chunking", () => {
     const originalGeminiKey = process.env.GEMINI_API_KEY;
     const originalUserFindById = User.findById;
     const originalDocFindById = DocumentModel.findById;
+    const originalChunkFind = DocumentChunk.find;
     const originalChunkDeleteMany = DocumentChunk.deleteMany;
     const originalChunkInsertMany = DocumentChunk.insertMany;
-    const originalChunkFind = DocumentChunk.find;
+    const originalChunkBulkWrite = DocumentChunk.bulkWrite;
     const originalChunkCount = DocumentChunk.countDocuments;
     const originalReadFile = storageService.readFile;
 
@@ -107,9 +108,10 @@ describe("Phase D: PDF Extraction & Chunking", () => {
         process.env.GEMINI_API_KEY = originalGeminiKey;
         User.findById = originalUserFindById;
         DocumentModel.findById = originalDocFindById;
+        DocumentChunk.find = originalChunkFind;
         DocumentChunk.deleteMany = originalChunkDeleteMany;
         DocumentChunk.insertMany = originalChunkInsertMany;
-        DocumentChunk.find = originalChunkFind;
+        DocumentChunk.bulkWrite = originalChunkBulkWrite;
         DocumentChunk.countDocuments = originalChunkCount;
         storageService.readFile = originalReadFile;
     });
@@ -211,15 +213,37 @@ describe("Phase D: PDF Extraction & Chunking", () => {
             save: async () => fakeDoc,
         };
 
-        let insertedChunks: Array<Record<string, unknown>> = [];
+        let storedChunks: Array<Record<string, unknown>> = [];
         DocumentModel.findById = (async () => fakeDoc) as unknown as typeof DocumentModel.findById;
-        DocumentChunk.deleteMany = (async () => ({
-            deletedCount: 0,
-        })) as unknown as typeof DocumentChunk.deleteMany;
+        DocumentChunk.deleteMany = (async () => {
+            storedChunks = [];
+            return { deletedCount: 0 };
+        }) as unknown as typeof DocumentChunk.deleteMany;
         DocumentChunk.insertMany = (async (docs: Array<Record<string, unknown>>) => {
-            insertedChunks = docs;
-            return docs;
+            storedChunks = docs.map((d) => ({ ...d }));
+            return storedChunks;
         }) as unknown as typeof DocumentChunk.insertMany;
+        DocumentChunk.bulkWrite = (async (
+            ops: Array<{
+                updateOne: {
+                    filter: { chunkIndex: number };
+                    update: { $set: Record<string, unknown> };
+                };
+            }>
+        ) => {
+            for (const op of ops) {
+                const target = storedChunks.find(
+                    (c) => c.chunkIndex === op.updateOne.filter.chunkIndex
+                );
+                if (target) {
+                    Object.assign(target, op.updateOne.update.$set);
+                }
+            }
+            return { modifiedCount: ops.length };
+        }) as unknown as typeof DocumentChunk.bulkWrite;
+        DocumentChunk.find = (() => ({
+            sort: async () => storedChunks,
+        })) as unknown as typeof DocumentChunk.find;
 
         const createMockEmbeddingService = () => {
             const mockProvider: IEmbeddingProvider = {
@@ -243,17 +267,17 @@ describe("Phase D: PDF Extraction & Chunking", () => {
         assert.equal(result.document.embeddingModel, "gemini-embedding-001");
         assert.equal(result.document.embeddingDimensions, 768);
         assert.equal(result.chunkCount, 2);
-        assert.equal(insertedChunks.length, 2);
-        assert.equal(insertedChunks[0].pageNumber, 1);
-        assert.equal(insertedChunks[1].pageNumber, 2);
-        assert.equal(insertedChunks[0].documentId, docId);
-        assert.equal(insertedChunks[0].workspaceId, workspaceId);
-        assert.equal(insertedChunks[0].ownerId, ownerId);
+        assert.equal(storedChunks.length, 2);
+        assert.equal(storedChunks[0].pageNumber, 1);
+        assert.equal(storedChunks[1].pageNumber, 2);
+        assert.equal(storedChunks[0].documentId, docId);
+        assert.equal(storedChunks[0].workspaceId, workspaceId);
+        assert.equal(storedChunks[0].ownerId, ownerId);
         assert.equal(
-            (insertedChunks[0].embedding as number[]).length,
+            (storedChunks[0].embedding as number[]).length,
             768
         );
-        assert.equal(insertedChunks[0].embeddingModel, "gemini-embedding-001");
+        assert.equal(storedChunks[0].embeddingModel, "gemini-embedding-001");
 
         // Reprocessing an already completed document is prevented without force
         await assert.rejects(
@@ -336,12 +360,34 @@ describe("Phase D: PDF Extraction & Chunking", () => {
             save: async () => fakeDoc,
         };
 
+        let storedHttpChunks: Array<Record<string, unknown>> = [];
         DocumentModel.findById = (async () => fakeDoc) as unknown as typeof DocumentModel.findById;
-        DocumentChunk.deleteMany = (async () => ({
-            deletedCount: 0,
-        })) as unknown as typeof DocumentChunk.deleteMany;
-        DocumentChunk.insertMany = (async (docs: Array<Record<string, unknown>>) =>
-            docs) as unknown as typeof DocumentChunk.insertMany;
+        DocumentChunk.deleteMany = (async () => {
+            storedHttpChunks = [];
+            return { deletedCount: 0 };
+        }) as unknown as typeof DocumentChunk.deleteMany;
+        DocumentChunk.insertMany = (async (docs: Array<Record<string, unknown>>) => {
+            storedHttpChunks = docs.map((d) => ({ ...d }));
+            return storedHttpChunks;
+        }) as unknown as typeof DocumentChunk.insertMany;
+        DocumentChunk.bulkWrite = (async (
+            ops: Array<{
+                updateOne: {
+                    filter: { chunkIndex: number };
+                    update: { $set: Record<string, unknown> };
+                };
+            }>
+        ) => {
+            for (const op of ops) {
+                const target = storedHttpChunks.find(
+                    (c) => c.chunkIndex === op.updateOne.filter.chunkIndex
+                );
+                if (target) {
+                    Object.assign(target, op.updateOne.update.$set);
+                }
+            }
+            return { modifiedCount: ops.length };
+        }) as unknown as typeof DocumentChunk.bulkWrite;
 
         try {
             const procRes = await fetch(
@@ -375,19 +421,23 @@ describe("Phase D: PDF Extraction & Chunking", () => {
 
         // List chunks
         DocumentChunk.find = (() => ({
-            sort: () => ({
-                skip: () => ({
-                    limit: async () => [
-                        {
-                            _id: new mongoose.Types.ObjectId(),
-                            documentId: docId,
-                            workspaceId,
-                            chunkIndex: 0,
-                            pageNumber: 1,
-                            text: "HTTP endpoint page one content.",
-                            createdAt: new Date(),
-                        },
-                    ],
+            select: () => ({
+                sort: () => ({
+                    skip: () => ({
+                        limit: async () => [
+                            {
+                                _id: new mongoose.Types.ObjectId(),
+                                documentId: docId,
+                                workspaceId,
+                                chunkIndex: 0,
+                                pageNumber: 1,
+                                text: "HTTP endpoint page one content.",
+                                embeddingModel: "gemini-embedding-001",
+                                embeddingDimensions: 768,
+                                createdAt: new Date(),
+                            },
+                        ],
+                    }),
                 }),
             }),
         })) as unknown as typeof DocumentChunk.find;
