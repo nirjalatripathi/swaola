@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 import Workspace, { IWorkspace } from "../models/Workspace.js";
 import DocumentModel from "../models/Document.js";
 import DocumentChunk from "../models/DocumentChunk.js";
+import Conversation from "../models/Conversation.js";
+import Message from "../models/Message.js";
 import { storageService } from "./storage.service.js";
 import AppError from "../utils/AppError.js";
 import {
@@ -128,6 +130,21 @@ export const deleteWorkspace = async (
         ownerId,
     }).select("storageKey");
 
+    const workspaceConversations = await Conversation.find({
+        workspaceId,
+        ownerId,
+    }).select("_id");
+
+    const conversationIds = workspaceConversations.map((c) => c._id);
+
+    if (conversationIds.length > 0) {
+        await Message.deleteMany({
+            conversationId: { $in: conversationIds },
+            ownerId,
+        });
+    }
+
+    await Conversation.deleteMany({ workspaceId, ownerId });
     await DocumentChunk.deleteMany({ workspaceId, ownerId });
     await DocumentModel.deleteMany({ workspaceId, ownerId });
 

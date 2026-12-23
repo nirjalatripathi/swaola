@@ -9,6 +9,7 @@ import User from "../src/models/User.js";
 import Workspace from "../src/models/Workspace.js";
 import DocumentModel from "../src/models/Document.js";
 import DocumentChunk from "../src/models/DocumentChunk.js";
+import Conversation from "../src/models/Conversation.js";
 import {
     createWorkspaceSchema,
     updateWorkspaceSchema,
@@ -28,6 +29,8 @@ describe("Phase B: Workspace Management", () => {
     const originalDocumentFind = DocumentModel.find;
     const originalDocumentDeleteMany = DocumentModel.deleteMany;
     const originalChunkDeleteMany = DocumentChunk.deleteMany;
+    const originalConversationFind = Conversation.find;
+    const originalConversationDeleteMany = Conversation.deleteMany;
 
     const ownerId = new mongoose.Types.ObjectId();
     const otherUserId = new mongoose.Types.ObjectId();
@@ -58,6 +61,8 @@ describe("Phase B: Workspace Management", () => {
         DocumentModel.find = originalDocumentFind;
         DocumentModel.deleteMany = originalDocumentDeleteMany;
         DocumentChunk.deleteMany = originalChunkDeleteMany;
+        Conversation.find = originalConversationFind;
+        Conversation.deleteMany = originalConversationDeleteMany;
     });
 
     after(async () => {
@@ -270,6 +275,12 @@ describe("Phase B: Workspace Management", () => {
         DocumentChunk.deleteMany = (async () => ({
             deletedCount: 0,
         })) as unknown as typeof DocumentChunk.deleteMany;
+        Conversation.find = (() => ({
+            select: async () => [],
+        })) as unknown as typeof Conversation.find;
+        Conversation.deleteMany = (async () => ({
+            deletedCount: 0,
+        })) as unknown as typeof Conversation.deleteMany;
 
         const patchRes = await fetch(`${baseUrl}/api/workspaces/${wsId.toString()}`, {
             method: "PATCH",
