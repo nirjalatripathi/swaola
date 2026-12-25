@@ -51,21 +51,23 @@ The application consists of five major parts:
 
 ## 3. Frontend Architecture
 
-Technology: React, TypeScript, Tailwind CSS.
+Technology: React 19, TypeScript, Vite, React Router DOM.
 
-Responsibilities:
-- Display the application interface.
-- Handle user registration and login.
-- Display the dashboard and workspaces.
-- Upload PDF documents.
-- Display document processing status.
-- Provide the AI chat interface.
-- Display answers and page citations.
-- Show conversation history.
+Directory structure (`client/src/`):
+- `types/api.ts`: Shared TypeScript contracts matching backend responses (`User`, `Workspace`, `DocumentItem`, `DocumentChunkItem`, `Citation`, `Conversation`, `ChatMessage`, `PaginationMeta`).
+- `services/`:
+  - `apiClient.ts`: Centralized `fetch` wrapper (`apiRequest`), multipart upload helper with `XMLHttpRequest` progress (`uploadWithProgress`), `ApiError` error normalization, JWT storage (`localStorage`), and `401` unauthorized listener hook. Uses `VITE_API_BASE_URL` (default `http://localhost:5000`).
+  - `auth.service.ts`: Registration, login, current user (`GET /api/auth/me`), profile updates (`PATCH /api/users/me`), and password changes (`PATCH /api/users/me/password`).
+  - `workspace.service.ts`: Paginated workspace CRUD (`GET/POST/PATCH/DELETE /api/workspaces`).
+  - `document.service.ts`: Workspace document listing, PDF upload with progress, processing/retry triggers, chunk retrieval, and deletion.
+  - `chat.service.ts`: Workspace RAG chat (`POST /api/workspaces/:id/chat`), conversation history listing/inspection/deletion, and semantic search.
+- `context/` & `hooks/`: `AuthProvider` and `useAuth` maintain authenticated user state, verify tokens on startup via `/api/auth/me`, and clear expired/invalid sessions automatically on `401` responses.
+- `components/` & `pages/`:
+  - Public routes: `/login`, `/register`.
+  - Protected dashboard shell (`/dashboard`) with responsive mobile drawer navigation (`Sidebar`, `Header`, `ProtectedRoute`).
+  - Views: Overview (`DashboardHome`), `WorkspacesPage`, `WorkspaceDetailPage` (documents + AI chat + per-workspace threads), `DocumentsPage`, `ChatHistoryPage`, `SettingsPage`, plus reusable `DocumentManager`, `DocumentChunksModal` (page-filtered citation inspection), and `WorkspaceChatPanel` (English/Nepali input, optional document scope, citation chips, and insufficient-evidence feedback).
 
-The frontend communicates with the backend through REST APIs.
-
-The frontend must never directly access database credentials or private AI API keys.
+The frontend communicates with the backend exclusively through documented REST APIs and never directly accesses database credentials or AI API keys.
 
 ## 4. Backend Architecture
 
