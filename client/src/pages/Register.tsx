@@ -1,61 +1,81 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 
-import { useState, type FormEvent } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useAuth } from "../hooks/useAuth";
+import { authService } from "../services/auth.service";
+import type { PreferredLanguage } from "../types/api";
 import "./Register.css";
 
 function Register() {
     const navigate = useNavigate();
+    const { isAuthenticated, isLoading: authLoading } = useAuth();
+    const redirectTimerRef = useRef<number | null>(null);
 
     const [name, setName] = useState("");
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
-    const [preferredLanguage, setPreferredLanguage] = useState("en");
+    const [preferredLanguage, setPreferredLanguage] =
+        useState<PreferredLanguage>("en");
 
     const [error, setError] = useState("");
     const [success, setSuccess] = useState("");
     const [loading, setLoading] = useState(false);
 
+    useEffect(() => {
+        return () => {
+            if (redirectTimerRef.current !== null) {
+                window.clearTimeout(redirectTimerRef.current);
+            }
+        };
+    }, []);
+
+    if (!authLoading && isAuthenticated) {
+        return <Navigate to="/dashboard" replace />;
+    }
+
     const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
+
+        const trimmedName = name.trim();
+        const trimmedEmail = email.trim();
+
+        if (trimmedName.length < 2 || trimmedName.length > 50) {
+            setError("Full name must be between 2 and 50 characters.");
+            return;
+        }
+
+        if (password.length < 8 || password.length > 128) {
+            setError("Password must be between 8 and 128 characters.");
+            return;
+        }
 
         setError("");
         setSuccess("");
         setLoading(true);
 
         try {
-            const response = await fetch(
-                "http://localhost:5000/api/auth/register",
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({
-                        name,
-                        email,
-                        password,
-                        preferredLanguage,
-                    }),
-                }
-            );
-
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(data.message || "Registration failed");
-            }
+            await authService.register({
+                name: trimmedName,
+                email: trimmedEmail,
+                password,
+                preferredLanguage,
+            });
 
             setSuccess("Account created successfully! Redirecting to login...");
 
-            setTimeout(() => {
-                navigate("/login");
-            }, 1500);
-
+            redirectTimerRef.current = window.setTimeout(() => {
+                navigate("/login", {
+                    replace: true,
+                    state: {
+                        notice: "Account created! Sign in to access your study workspaces.",
+                    },
+                });
+            }, 1200);
         } catch (err) {
             setError(
                 err instanceof Error
                     ? err.message
-                    : "Something went wrong"
+                    : "Unable to create account. Please try again."
             );
         } finally {
             setLoading(false);
@@ -65,12 +85,10 @@ function Register() {
     return (
         <div className="register-container">
             <div className="register-card">
-
                 <h1>Create Your Swaola Account</h1>
                 <p>Start your learning journey with Swaola.</p>
 
                 <form onSubmit={handleSubmit}>
-
                     <div className="form-group">
                         <label htmlFor="name">Full Name</label>
                         <input
@@ -81,6 +99,7 @@ function Register() {
                             onChange={(event) => setName(event.target.value)}
                             minLength={2}
                             maxLength={50}
+                            autoComplete="name"
                             required
                         />
                     </div>
@@ -93,6 +112,7 @@ function Register() {
                             placeholder="Enter your email"
                             value={email}
                             onChange={(event) => setEmail(event.target.value)}
+                            autoComplete="email"
                             required
                         />
                     </div>
@@ -104,12 +124,17 @@ function Register() {
                             type="password"
                             placeholder="Create a password"
                             value={password}
-                            onChange={(event) => setPassword(event.target.value)}
+                            onChange={(event) =>
+                                setPassword(event.target.value)
+                            }
                             minLength={8}
                             maxLength={128}
+                            autoComplete="new-password"
                             required
                         />
-                        <small>Password must contain at least 8 characters.</small>
+                        <small>
+                            Password must contain at least 8 characters.
+                        </small>
                     </div>
 
                     <div className="form-group">
@@ -118,7 +143,9 @@ function Register() {
                             id="language"
                             value={preferredLanguage}
                             onChange={(event) =>
-                                setPreferredLanguage(event.target.value)
+                                setPreferredLanguage(
+                                    event.target.value as PreferredLanguage
+                                )
                             }
                         >
                             <option value="en">English</option>
@@ -127,13 +154,13 @@ function Register() {
                     </div>
 
                     {error && (
-                        <p style={{ color: "red", fontSize: "14px" }}>
+                        <p style={{ color: "#dc2626", fontSize: "14px" }}>
                             {error}
                         </p>
                     )}
 
                     {success && (
-                        <p style={{ color: "green", fontSize: "14px" }}>
+                        <p style={{ color: "#059669", fontSize: "14px" }}>
                             {success}
                         </p>
                     )}
@@ -141,14 +168,11 @@ function Register() {
                     <button type="submit" disabled={loading}>
                         {loading ? "Creating Account..." : "Create Account"}
                     </button>
-
                 </form>
 
                 <p>
-                    Already have an account?{" "}
-                    <Link to="/login">Sign In</Link>
+                    Already have an account? <Link to="/login">Sign In</Link>
                 </p>
-
             </div>
         </div>
     );

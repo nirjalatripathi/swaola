@@ -1,50 +1,27 @@
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 
-import { useEffect, useState } from "react";
-import { Navigate, Outlet } from "react-router-dom";
+import { useAuth } from "../hooks/useAuth";
 
 function ProtectedRoute() {
-    const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
+    const { isAuthenticated, isLoading } = useAuth();
+    const location = useLocation();
 
-    useEffect(() => {
-        const token = localStorage.getItem("token");
-
-        if (!token) {
-            setIsAuthenticated(false);
-            return;
-        }
-
-        const checkAuthentication = async () => {
-            try {
-                const response = await fetch(
-                    "http://localhost:5000/api/auth/me",
-                    {
-                        method: "GET",
-                        headers: {
-                            Authorization: `Bearer ${token}`,
-                        },
-                    }
-                );
-
-                if (!response.ok) {
-                    localStorage.removeItem("token");
-                    setIsAuthenticated(false);
-                    return;
-                }
-
-                setIsAuthenticated(true);
-            } catch {
-                setIsAuthenticated(false);
-            }
-        };
-
-        checkAuthentication();
-    }, []);
-
-    if (isAuthenticated === null) {
-        return <p>Checking authentication...</p>;
+    if (isLoading) {
+        return (
+            <div className="auth-loading-screen" role="status">
+                <div className="auth-loading-card">
+                    <div className="spinner" aria-hidden="true" />
+                    <p>Verifying your Swaola session...</p>
+                </div>
+            </div>
+        );
     }
 
-    return isAuthenticated ? <Outlet /> : <Navigate to="/login" replace />;
+    return isAuthenticated ? (
+        <Outlet />
+    ) : (
+        <Navigate to="/login" state={{ from: location.pathname }} replace />
+    );
 }
 
 export default ProtectedRoute;

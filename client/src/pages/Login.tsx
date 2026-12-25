@@ -1,10 +1,22 @@
-
 import { useState, type FormEvent } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+
+import { useAuth } from "../hooks/useAuth";
+import { authService } from "../services/auth.service";
 import "./Login.css";
+
+interface LoginLocationState {
+    from?: string;
+    notice?: string;
+}
 
 function Login() {
     const navigate = useNavigate();
+    const location = useLocation();
+    const { isAuthenticated, isLoading: authLoading, setAuthenticatedSession } =
+        useAuth();
+
+    const locationState = (location.state as LoginLocationState | null) ?? null;
 
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
@@ -12,45 +24,40 @@ function Login() {
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
 
+    if (!authLoading && isAuthenticated) {
+        return <Navigate to="/dashboard" replace />;
+    }
+
     const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
+
+        const trimmedEmail = email.trim();
+        if (!trimmedEmail || !password) {
+            setError("Please enter both your email address and password.");
+            return;
+        }
 
         setError("");
         setLoading(true);
 
         try {
-            const response = await fetch(
-                "http://localhost:5000/api/auth/login",
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({
-                        email,
-                        password,
-                    }),
-                }
-            );
+            const data = await authService.login({
+                email: trimmedEmail,
+                password,
+            });
+            setAuthenticatedSession(data.token, data.user);
 
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(data.message || "Login failed");
-            }
-
-            localStorage.setItem("token", data.token);
-
-            console.log("Login successful!");
-            console.log("User:", data.user);
-
-            navigate("/dashboard");
-
+            const redirectPath =
+                locationState?.from &&
+                locationState.from.startsWith("/dashboard")
+                    ? locationState.from
+                    : "/dashboard";
+            navigate(redirectPath, { replace: true });
         } catch (err) {
             setError(
                 err instanceof Error
                     ? err.message
-                    : "Something went wrong"
+                    : "Unable to sign in. Please check your credentials."
             );
         } finally {
             setLoading(false);
@@ -70,6 +77,22 @@ function Login() {
                     <p>Sign in to continue your learning journey.</p>
                 </div>
 
+                {locationState?.notice && (
+                    <p
+                        style={{
+                            color: "#047857",
+                            backgroundColor: "#ecfdf5",
+                            border: "1px solid #a7f3d0",
+                            borderRadius: "8px",
+                            padding: "10px 12px",
+                            fontSize: "13px",
+                            marginBottom: "14px",
+                        }}
+                    >
+                        {locationState.notice}
+                    </p>
+                )}
+
                 <form onSubmit={handleSubmit}>
                     <div className="form-group">
                         <label htmlFor="email">Email address</label>
@@ -79,9 +102,8 @@ function Login() {
                             type="email"
                             placeholder="Enter your email"
                             value={email}
-                            onChange={(event) =>
-                                setEmail(event.target.value)
-                            }
+                            onChange={(event) => setEmail(event.target.value)}
+                            autoComplete="email"
                             required
                         />
                     </div>
@@ -98,15 +120,14 @@ function Login() {
                                 onChange={(event) =>
                                     setPassword(event.target.value)
                                 }
+                                autoComplete="current-password"
                                 required
                             />
 
                             <button
                                 type="button"
                                 className="toggle-password"
-                                onClick={() =>
-                                    setShowPassword(!showPassword)
-                                }
+                                onClick={() => setShowPassword(!showPassword)}
                             >
                                 {showPassword ? "Hide" : "Show"}
                             </button>
@@ -114,7 +135,13 @@ function Login() {
                     </div>
 
                     {error && (
-                        <p style={{ color: "red", fontSize: "14px" }}>
+                        <p
+                            style={{
+                                color: "#dc2626",
+                                fontSize: "14px",
+                                marginBottom: "12px",
+                            }}
+                        >
                             {error}
                         </p>
                     )}
@@ -129,7 +156,7 @@ function Login() {
                 </form>
 
                 <p className="register-link">
-                    Don't have an account?{" "}
+                    Don&apos;t have an account?{" "}
                     <Link to="/register">Create an account</Link>
                 </p>
             </div>
