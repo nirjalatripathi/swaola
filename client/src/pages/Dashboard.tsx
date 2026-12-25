@@ -1,39 +1,37 @@
+import { useState } from "react";
+import { Outlet } from "react-router-dom";
 
-import { useNavigate } from "react-router-dom";
-
-import Sidebar from "../components/dashboard/Sidebar";
 import Header from "../components/dashboard/Header";
-import DashboardHome from "./dashboard/DashboardHome";
+import Sidebar from "../components/dashboard/Sidebar";
 import "./dashboard/Dashboard.css";
 
 function Dashboard() {
-    const navigate = useNavigate();
-
-    const handleLogout = () => {
-        localStorage.removeItem("token");
-        navigate("/login", { replace: true });
-    };
+    const [sidebarOpen, setSidebarOpen] = useState(false);
 
     return (
         <div className="dashboard-layout">
+            {sidebarOpen && (
+                <button
+                    type="button"
+                    className="sidebar-backdrop"
+                    aria-label="Close navigation menu"
+                    onClick={() => setSidebarOpen(false)}
+                />
+            )}
 
-            <Sidebar />
+            <Sidebar
+                isOpen={sidebarOpen}
+                onClose={() => setSidebarOpen(false)}
+            />
 
             <main className="dashboard-main">
-
-                <Header />
-
-                <DashboardHome />
-
-                <button
-                    className="logout-button"
-                    onClick={handleLogout}
-                >
-                    Logout
-                </button>
-
+                <Header
+                    onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
+                />
+                <div className="dashboard-content">
+                    <Outlet />
+                </div>
             </main>
-
         </div>
     );
 }
