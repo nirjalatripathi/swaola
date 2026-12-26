@@ -24,8 +24,9 @@ Stores registered user information.
 | _id | ObjectId | Unique user ID |
 | name | String | User's full name |
 | email | String | Unique email address |
-| passwordHash | String | Hashed password |
-| preferredLanguage | String | English or Nepali |
+| passwordHash | String | Hashed password (`select: false`) |
+| preferredLanguage | String | `"en"` (English) or `"ne"` (Nepali) |
+| tokenVersion | Number | Incremented on password change to invalidate older JWTs |
 | createdAt | Date | Account creation date |
 | updatedAt | Date | Last update date |
 
@@ -71,6 +72,8 @@ Stores metadata about uploaded PDF files.
 | status | String | Processing status |
 | pageCount | Number | Number of PDF pages |
 | errorMessage | String | Processing error, if any |
+| embeddingModel | String | Embedding model used for chunks |
+| embeddingDimensions | Number | Vector dimensions used for chunks |
 | createdAt | Date | Upload date |
 | updatedAt | Date | Last update date |
 
@@ -99,12 +102,15 @@ Each chunk will have its own embedding vector for semantic search.
 | text | String | Extracted text |
 | pageNumber | Number | Source PDF page |
 | embedding | Array of Numbers | Vector representation |
+| embeddingModel | String | Model used to generate embedding |
+| embeddingDimensions | Number | Vector length (default 768) |
+| embeddingUpdatedAt | Date | Timestamp when embedding was stored |
 | createdAt | Date | Creation date |
 
 Important:
 - Preserve the original page number during extraction.
-- Store the embedding model information consistently.
-- Chunk size and embedding dimensions will be finalized during implementation.
+- Store the embedding model information consistently (`gemini-embedding-001`, 768 dimensions).
+- Chunk size defaults to 1000 characters with 150-character overlap.
 
 ## 6. Conversations Collection
 
@@ -129,9 +135,11 @@ Stores individual messages inside conversations.
 |---|---|---|
 | _id | ObjectId | Unique message ID |
 | conversationId | ObjectId | Reference to Conversations |
+| ownerId | ObjectId | Reference to Users |
 | role | String | user or assistant |
 | content | String | Message content |
-| citations | Array | Referenced document pages |
+| citations | Array | Referenced document pages (`documentId`, `documentName`, `pageNumber`, `chunkId`, `score`) |
+| insufficientEvidence | Boolean | True when retrieved context was insufficient to answer |
 | createdAt | Date | Message timestamp |
 
 Example citation structure:
@@ -191,24 +199,67 @@ The following indexes will improve lookup performance:
 - MongoDB Atlas Vector Search index on embedding.
 
 ### Conversations
-- Index on ownerId and updatedAt.
+- Index on `{ ownerId: 1, updatedAt: -1 }`.
+- Compound index on `{ ownerId: 1, workspaceId: 1, updatedAt: -1 }`.
 
 ### Messages
-- Index on conversationId and createdAt.
+- Index on `{ conversationId: 1, createdAt: 1 }`.
+- Compound index on `{ ownerId: 1, conversationId: 1, createdAt: 1 }`.
 
-The exact vector index configuration will depend on the selected embedding model.
+- `DocumentChunks` includes `{ ownerId: 1, workspaceId: 1, documentId: 1 }` and `{ documentId: 1, chunkIndex: 1 }` for filtered and ordered chunk retrieval, and `Workspaces` includes `{ ownerId: 1, updatedAt: -1 }` for paginated workspace listing.
+- **MongoDB Atlas Vector Search Index (Manual Setup Required):**
+  - Collection: `documentchunks`
+  - Index Name: `document_chunks_vector_index` (configurable via `ATLAS_VECTOR_INDEX_NAME`)
+  - Index Type: `vectorSearch`
+  - Vector Field: `embedding` (`numDimensions: 768`, `similarity: "cosine"`)
+  - Filter Fields: `ownerId`, `workspaceId`, `documentId`
+  - Definition file: `server/src/config/atlasVectorIndex.json`
 
-## 10. Data Security
+```json
+{
+  "fields": [
+    {
+      "type": "vector",
+      "path": "embedding",
+      "numDimensions": 768,
+      "similarity": "cosine"
+    },
+    {
+      "type": "filter",
+      "path": "ownerId"
+    },
+    {
+      "type": "filter",
+      "path": "workspaceId"
+    },
+    {
+      "type": "filter",
+      "path": "documentId"
+    }
+  ]
+}
+```
+
+## 10. Syllabus Map, Coverage Audit & Durable Job Collections
+
+In addition to the core six collections, the Syllabus Map and Coverage Audit milestone adds:
+
+- **`Syllabi` (`server/src/models/Syllabus.ts`)**: Stores uploaded PDF (`storageKey`) or pasted syllabus text separately from `DocumentChunk`, `inputHash`, `status` (`processing | draft | confirmed | failed`), `revision`, `extractionMetadata`, and editable `units -> topics -> subtopics` hierarchy with `origin` (`extracted | ai_suggested | user_added`) and `sourcePageNumber`. Indexed on `{ ownerId: 1, workspaceId: 1, createdAt: -1 }` and `{ ownerId: 1, workspaceId: 1, inputHash: 1 }`.
+- **`CoverageAudits` (`server/src/models/CoverageAudit.ts`)**: Stores historical coverage audit runs, `syllabusRevision`, `documentScope`, immutable `documentSnapshots`, `inputHash`, `isStale` / `staleReason`, `status`, live `progress`, aggregate `summary`, and `aiMetadata`. Indexed on `{ ownerId: 1, workspaceId: 1, createdAt: -1 }`, `{ ownerId: 1, syllabusId: 1, createdAt: -1 }`, `{ ownerId: 1, inputHash: 1, createdAt: -1 }`, and `{ ownerId: 1, "documentSnapshots.documentId": 1 }`.
+- **`CoverageResults` (`server/src/models/CoverageResult.ts`)**: Stores per-topic evaluations in a separate collection (`effectiveStatus`, untouched `aiAssessment`, separate `userOverride`, and DB-verified `evidence[]` referencing stored `documentId`, `chunkId`, `pageNumber`, and `snippet`). Indexed on `{ auditId: 1, order: 1 }`, `{ auditId: 1, effectiveStatus: 1, order: 1 }`, unique `{ auditId: 1, topicId: 1 }`, and `{ ownerId: 1, workspaceId: 1 }`.
+- **`BackgroundJobs` (`server/src/models/BackgroundJob.ts`)**: Durable job records (`jobType`, `targetId`, `dedupeKey`, `status`, `attempts`, `maxAttempts`, `nextRunAt`, `workerId`, `leaseExpiresAt`, `heartbeatAt`, `progress`, `lastError`). Indexed for polling, lease recovery, and partial-unique deduplication on active jobs (`queued` / `running`).
+
+## 11. Data Security
 
 - Every private resource must be associated with its owner.
-- Users must only access their own workspaces, documents, chunks, and conversations.
+- Users must only access their own workspaces, documents, chunks, conversations, syllabi, audits, results, and jobs.
 - Ownership must be checked on the backend.
 - Never trust ownerId sent by the frontend.
 - Vector searches must filter results by authenticated owner and workspace.
-- Deleting a document must also remove its associated chunks and stored PDF.
-- Deleting a workspace must handle its associated documents and conversations safely.
+- Deleting a document removes its associated chunks and stored PDF, and marks affected `CoverageAudit`s stale.
+- Deleting a workspace cascades cleanup across documents, chunks, stored PDFs, conversations, messages, syllabi, coverage audits, coverage results, and background jobs.
 
-## 11. Database Design Goal
+## 12. Database Design Goal
 
 The database should be:
 
