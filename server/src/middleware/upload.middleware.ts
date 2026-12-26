@@ -43,3 +43,16 @@ export const uploadSinglePdf = (
         next(err);
     });
 };
+
+// Parse multipart 'file' only when multipart/form-data is sent; otherwise pass JSON through
+export const optionalSinglePdfUpload = (
+    req: Request,
+    res: Response,
+    next: NextFunction
+): void => {
+    if (req.is("multipart/form-data")) {
+        uploadSinglePdf(req, res, next);
+        return;
+    }
+    next();
+};

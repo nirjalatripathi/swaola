@@ -14,7 +14,10 @@ export interface SemanticSearchInput {
     ownerId: string;
     query: string;
     documentId?: string;
+    documentIds?: string[];
     topK?: number;
+    queryVectorOverride?: number[];
+    skipOwnershipChecks?: boolean;
 }
 
 export interface SemanticSearchResultItem {
@@ -97,40 +100,67 @@ export const semanticSearch = async (
     );
 
     // Enforce workspace and optional document ownership before running any retrieval
-    await verifyWorkspaceOwnership(input.workspaceId, input.ownerId);
+    if (!input.skipOwnershipChecks) {
+        await verifyWorkspaceOwnership(input.workspaceId, input.ownerId);
+    }
 
-    if (input.documentId) {
-        const doc = await verifyDocumentOwnership(
-            input.documentId,
-            input.ownerId
-        );
-        if (doc.workspaceId.toString() !== input.workspaceId) {
-            throw new AppError(
-                "Document does not belong to the specified workspace",
-                400
-            );
+    const requestedDocIds = [
+        ...(input.documentId ? [input.documentId] : []),
+        ...(input.documentIds ?? []),
+    ];
+    const uniqueDocIds = Array.from(new Set(requestedDocIds));
+
+    if (!input.skipOwnershipChecks && uniqueDocIds.length > 0) {
+        for (const docId of uniqueDocIds) {
+            const doc = await verifyDocumentOwnership(docId, input.ownerId);
+            if (doc.workspaceId.toString() !== input.workspaceId) {
+                throw new AppError(
+                    "Document does not belong to the specified workspace",
+                    400
+                );
+            }
         }
     }
 
     const embedder = options.embeddingService ?? defaultEmbeddingService;
+    const embeddingConfig = getEmbeddingConfig();
     const vectorIndexName =
-        options.vectorIndexName ?? getEmbeddingConfig().atlasVectorIndexName;
+        options.vectorIndexName ?? embeddingConfig.atlasVectorIndexName;
 
-    const { embedding: queryVector, model, dimensions } =
-        await embedder.generateEmbedding(cleanQuery, {
+    let queryVector: number[];
+    let model: string;
+    let dimensions: number;
+
+    if (
+        Array.isArray(input.queryVectorOverride) &&
+        input.queryVectorOverride.length > 0
+    ) {
+        queryVector = input.queryVectorOverride;
+        model = embeddingConfig.model;
+        dimensions = queryVector.length;
+    } else {
+        const generated = await embedder.generateEmbedding(cleanQuery, {
             taskType: "RETRIEVAL_QUERY",
         });
+        queryVector = generated.embedding;
+        model = generated.model;
+        dimensions = generated.dimensions;
+    }
 
     const ownerObjectId = new mongoose.Types.ObjectId(input.ownerId);
     const workspaceObjectId = new mongoose.Types.ObjectId(input.workspaceId);
 
-    const vectorFilter: Record<string, mongoose.Types.ObjectId> = {
+    const vectorFilter: Record<string, unknown> = {
         ownerId: ownerObjectId,
         workspaceId: workspaceObjectId,
     };
 
-    if (input.documentId) {
-        vectorFilter.documentId = new mongoose.Types.ObjectId(input.documentId);
+    if (uniqueDocIds.length === 1) {
+        vectorFilter.documentId = new mongoose.Types.ObjectId(uniqueDocIds[0]);
+    } else if (uniqueDocIds.length > 1) {
+        vectorFilter.documentId = {
+            $in: uniqueDocIds.map((id) => new mongoose.Types.ObjectId(id)),
+        };
     }
 
     const numCandidates = Math.max(topK * 10, 50);

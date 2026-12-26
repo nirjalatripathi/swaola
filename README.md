@@ -45,6 +45,16 @@ Copy `server/.env.example` to `server/.env` and configure:
 - `LLM_TIMEOUT_MS=30000`
 - `RAG_MIN_SIMILARITY_SCORE=0.55`
 - `RAG_HISTORY_LIMIT=6`
+- `AI_RATE_LIMIT_WINDOW_MS=60000` (AI rate limiter window in ms)
+- `AI_RATE_LIMIT_MAX_REQUESTS=20` (max requests per window per user on AI endpoints)
+- `JOB_WORKER_EMBEDDED=true` (`false` when running a dedicated `npm run worker` process)
+- `JOB_POLL_INTERVAL_MS=2000`
+- `JOB_LEASE_MS=120000`
+- `JOB_HEARTBEAT_MS=20000`
+- `MAX_CONCURRENT_JOBS=2`
+- `COVERAGE_AUDIT_MAX_TOPICS=80`
+- `COVERAGE_AUDIT_TOPIC_DELAY_MS=100`
+- `LOG_LEVEL=info`
 
 ### Frontend (`client/.env`)
 
@@ -59,6 +69,15 @@ Copy `client/.env.example` to `client/.env` (optional for localhost; defaults to
 cd server
 npm install
 npm run dev
+```
+
+Interactive OpenAPI + Scalar API reference documentation is available at `http://localhost:5000/api/docs` (spec JSON at `/api/openapi.json`).
+
+Optional: run the durable background job worker in a separate process (set `JOB_WORKER_EMBEDDED=false` in the API process):
+
+```bash
+cd server
+npm run worker
 ```
 
 ### 2. Start the Frontend (`http://localhost:5173`)
@@ -108,3 +127,4 @@ npm test        # Frontend API client & service layer unit tests
 - **Gemini API Quotas & Billing**: Embeddings and chat completions require a valid `GEMINI_API_KEY` and are subject to Google AI Studio / Cloud quotas and billing limits.
 - **No Account Deletion UI yet**: Account deletion remains deferred from earlier backend phases (`User Management Phase 1` covers profile and password updates).
 - **Local File Storage**: Uploaded PDFs are stored locally under `server/uploads/` via `LocalStorageService` during development; cloud object storage (R2/S3) should be wired behind `IStorageService` for multi-instance production hosting.
+- **Syllabus Map & Coverage Audit UI**: Backend APIs, durable job queue, and tests are implemented; frontend integration for Syllabus Map and Coverage Audit is intentionally left for the upcoming frontend milestone.

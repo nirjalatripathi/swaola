@@ -143,6 +143,25 @@ The RAG pipeline has two main stages.
 
 > **LLM Billing & Quota Note:** `GeminiLlmProvider` reuses `GEMINI_API_KEY`. On Google AI Studio's free tier, requests are subject to per-project RPM/RPD rate limits (`429`) and Google's free-tier data terms; production workloads or higher quotas require Google Cloud billing (`gemini-3.8-flash` paid rates: \$0.75 / 1M input tokens and \$3.75 / 1M output tokens through Dec 31, 2026; \$1.50 / 1M input and \$7.50 / 1M output starting Jan 1, 2027). Do not assume unlimited free usage.
 
+### Stage C: Syllabus Map & Coverage Audit (Implemented)
+
+1. **Syllabus Map Extraction (`Syllabus`)**:
+   - Students upload a syllabus PDF (`multipart/form-data`, `file` field) or paste syllabus text (`POST /api/workspaces/:id/syllabi`).
+   - Syllabi are stored in a dedicated `Syllabi` collection—never inserted into `DocumentChunk`—so RAG chat and coverage audits cannot match a syllabus against itself.
+   - A durable `BackgroundJob` (`syllabus_extraction`) extracts page-tagged text via `extractTextFromPdfBuffer`, invokes Gemini structured JSON output (`responseMimeType: "application/json"` with strict Zod validation), separates source-extracted `keywords`/`learningOutcomes` from `aiSuggestedKeywords`, preserves page references, and saves an editable `draft`.
+   - Students can edit, add, remove, or reorder Units/Topics/Subtopics (`PATCH /api/syllabi/:id`) and confirm (`POST /api/syllabi/:id/confirm`).
+2. **Coverage Audit Engine (`CoverageAudit` & `CoverageResult`)**:
+   - Audits run against a **confirmed** syllabus and either user-selected `completed` study documents or all `completed` study documents in the workspace (`POST /api/workspaces/:id/coverage-audits`).
+   - Topic queries are batch-embedded (`RETRIEVAL_QUERY`) and searched using hybrid retrieval (Atlas `$vectorSearch` with multi-`documentId` `$in` pre-filters + keyword regex matching on `DocumentChunk`).
+   - Gemini evaluates whether retrieved excerpts genuinely *explain* each topic (distinguishing mere mention from explanation). Supporting evidence (`chunkId`, `documentId`, `documentName`, `pageNumber`, verbatim `snippet`) is strictly verified against stored database chunks before persistence; fabricated IDs or failed API/search calls result in `not_checked` rather than falsely claiming `missing`.
+   - Historical audit snapshots record `documentSnapshots`, `syllabusRevision`, `aiMetadata`, and `inputHash`. Edits to a syllabus or deletion/reprocessing of a scoped study PDF automatically flag affected audits as `isStale: true`. Users can override individual topic verdicts (`PATCH /api/coverage-audits/:id/results/:topicId/override`) without mutating original `aiAssessment`.
+
+### Background Job Architecture (MongoDB-Backed Durable Queue)
+
+- Swaola uses a MongoDB-backed durable queue (`BackgroundJob` collection + `jobQueue.service.ts`) rather than Redis/BullMQ so the backend runs reliably against the existing MongoDB Atlas cluster without requiring a separate Redis server.
+- Supports atomic job claiming (`findOneAndUpdate`), deduplication (`dedupeKey` partial unique index), worker lease expiration & automatic recovery (`reclaimExpiredJobs`), periodic heartbeats, exponential backoff on `429`/`5xx`, concurrency caps (`MAX_CONCURRENT_JOBS`), live progress polling, and explicit cancellation (`POST /api/jobs/:id/cancel`).
+- Can run either embedded inside `server.ts` (`JOB_WORKER_EMBEDDED=true`) or as an isolated worker process (`npm run worker` / `npm run start:worker` via `server/src/worker.ts`).
+
 ## 8. Authentication and Security
 
 - JWT-based authentication.
@@ -188,9 +207,34 @@ GET    /api/documents/:id/chunks
 GET    /api/conversations
 GET    /api/conversations/:id
 DELETE /api/conversations/:id
+
+POST   /api/workspaces/:id/syllabi
+GET    /api/workspaces/:id/syllabi
+GET    /api/syllabi/:id
+PATCH  /api/syllabi/:id
+DELETE /api/syllabi/:id
+POST   /api/syllabi/:id/confirm
+POST   /api/syllabi/:id/reprocess
+
+POST   /api/workspaces/:id/coverage-audits
+GET    /api/workspaces/:id/coverage-audits
+GET    /api/coverage-audits/:id
+DELETE /api/coverage-audits/:id
+GET    /api/coverage-audits/:id/progress
+GET    /api/coverage-audits/:id/results
+PATCH  /api/coverage-audits/:id/results/:topicId/override
+
+GET    /api/workspaces/:id/jobs
+GET    /api/jobs/:id
+POST   /api/jobs/:id/cancel
+
+GET    /api/openapi.json
+GET    /api/docs
 ```
 
-Long-running PDF processing will happen asynchronously rather than keeping the upload request open until all AI processing is complete.
+Interactive OpenAPI 3.1 + Scalar documentation is served at `/api/docs` (spec at `/api/openapi.json`).
+
+Long-running PDF processing, syllabus extraction, and coverage audits run asynchronously via durable background jobs rather than blocking HTTP requests.
 
 ## 10. Deployment Architecture
 

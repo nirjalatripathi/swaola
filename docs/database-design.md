@@ -240,17 +240,26 @@ The following indexes will improve lookup performance:
 }
 ```
 
-## 10. Data Security
+## 10. Syllabus Map, Coverage Audit & Durable Job Collections
+
+In addition to the core six collections, the Syllabus Map and Coverage Audit milestone adds:
+
+- **`Syllabi` (`server/src/models/Syllabus.ts`)**: Stores uploaded PDF (`storageKey`) or pasted syllabus text separately from `DocumentChunk`, `inputHash`, `status` (`processing | draft | confirmed | failed`), `revision`, `extractionMetadata`, and editable `units -> topics -> subtopics` hierarchy with `origin` (`extracted | ai_suggested | user_added`) and `sourcePageNumber`. Indexed on `{ ownerId: 1, workspaceId: 1, createdAt: -1 }` and `{ ownerId: 1, workspaceId: 1, inputHash: 1 }`.
+- **`CoverageAudits` (`server/src/models/CoverageAudit.ts`)**: Stores historical coverage audit runs, `syllabusRevision`, `documentScope`, immutable `documentSnapshots`, `inputHash`, `isStale` / `staleReason`, `status`, live `progress`, aggregate `summary`, and `aiMetadata`. Indexed on `{ ownerId: 1, workspaceId: 1, createdAt: -1 }`, `{ ownerId: 1, syllabusId: 1, createdAt: -1 }`, `{ ownerId: 1, inputHash: 1, createdAt: -1 }`, and `{ ownerId: 1, "documentSnapshots.documentId": 1 }`.
+- **`CoverageResults` (`server/src/models/CoverageResult.ts`)**: Stores per-topic evaluations in a separate collection (`effectiveStatus`, untouched `aiAssessment`, separate `userOverride`, and DB-verified `evidence[]` referencing stored `documentId`, `chunkId`, `pageNumber`, and `snippet`). Indexed on `{ auditId: 1, order: 1 }`, `{ auditId: 1, effectiveStatus: 1, order: 1 }`, unique `{ auditId: 1, topicId: 1 }`, and `{ ownerId: 1, workspaceId: 1 }`.
+- **`BackgroundJobs` (`server/src/models/BackgroundJob.ts`)**: Durable job records (`jobType`, `targetId`, `dedupeKey`, `status`, `attempts`, `maxAttempts`, `nextRunAt`, `workerId`, `leaseExpiresAt`, `heartbeatAt`, `progress`, `lastError`). Indexed for polling, lease recovery, and partial-unique deduplication on active jobs (`queued` / `running`).
+
+## 11. Data Security
 
 - Every private resource must be associated with its owner.
-- Users must only access their own workspaces, documents, chunks, and conversations.
+- Users must only access their own workspaces, documents, chunks, conversations, syllabi, audits, results, and jobs.
 - Ownership must be checked on the backend.
 - Never trust ownerId sent by the frontend.
 - Vector searches must filter results by authenticated owner and workspace.
-- Deleting a document must also remove its associated chunks and stored PDF.
-- Deleting a workspace must handle its associated documents and conversations safely.
+- Deleting a document removes its associated chunks and stored PDF, and marks affected `CoverageAudit`s stale.
+- Deleting a workspace cascades cleanup across documents, chunks, stored PDFs, conversations, messages, syllabi, coverage audits, coverage results, and background jobs.
 
-## 11. Database Design Goal
+## 12. Database Design Goal
 
 The database should be:
 

@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import DocumentModel, { IDocument } from "../models/Document.js";
 import DocumentChunk from "../models/DocumentChunk.js";
+import CoverageAudit from "../models/CoverageAudit.js";
 import AppError from "../utils/AppError.js";
 import {
     sanitizeOriginalFilename,
@@ -150,6 +151,28 @@ export const deleteDocument = async (
 
     if (!deleted) {
         throw new AppError("Document not found", 404);
+    }
+
+    // Mark coverage audits referencing this document as stale
+    if (
+        mongoose.connection.readyState === 1 ||
+        CoverageAudit.updateMany !== mongoose.Model.updateMany
+    ) {
+        await CoverageAudit.updateMany(
+            {
+                ownerId,
+                "documentSnapshots.documentId": new mongoose.Types.ObjectId(
+                    documentId
+                ),
+            },
+            {
+                $set: {
+                    isStale: true,
+                    staleReason:
+                        "A study document included in this audit was deleted",
+                },
+            }
+        );
     }
 
     await storage.deleteFile(doc.storageKey);

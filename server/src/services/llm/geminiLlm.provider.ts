@@ -89,6 +89,14 @@ export class GeminiLlmProvider implements ILlmProvider {
             generationConfig.temperature = effectiveTemperature;
         }
 
+        if (input.responseMimeType) {
+            generationConfig.responseMimeType = input.responseMimeType;
+        }
+
+        if (input.responseSchema) {
+            generationConfig.responseSchema = input.responseSchema;
+        }
+
         const payload = {
             systemInstruction: {
                 parts: [{ text: input.systemInstruction }],

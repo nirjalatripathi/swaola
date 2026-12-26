@@ -4,6 +4,10 @@ import DocumentModel from "../models/Document.js";
 import DocumentChunk from "../models/DocumentChunk.js";
 import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
+import Syllabus from "../models/Syllabus.js";
+import CoverageAudit from "../models/CoverageAudit.js";
+import CoverageResult from "../models/CoverageResult.js";
+import BackgroundJob from "../models/BackgroundJob.js";
 import { storageService } from "./storage.service.js";
 import AppError from "../utils/AppError.js";
 import {
@@ -148,6 +152,46 @@ export const deleteWorkspace = async (
     await DocumentChunk.deleteMany({ workspaceId, ownerId });
     await DocumentModel.deleteMany({ workspaceId, ownerId });
 
+    // Cascade cleanup for Syllabus Map, Coverage Audits, Results, and Jobs
+    let syllabusStorageKeys: string[] = [];
+    if (
+        mongoose.connection.readyState === 1 ||
+        Syllabus.find !== mongoose.Model.find
+    ) {
+        const workspaceSyllabi = await Syllabus.find({
+            workspaceId,
+            ownerId,
+        }).select("storageKey");
+        syllabusStorageKeys = workspaceSyllabi
+            .map((s) => s.storageKey)
+            .filter((key): key is string => Boolean(key));
+    }
+
+    if (
+        mongoose.connection.readyState === 1 ||
+        CoverageResult.deleteMany !== mongoose.Model.deleteMany
+    ) {
+        await CoverageResult.deleteMany({ workspaceId, ownerId });
+    }
+    if (
+        mongoose.connection.readyState === 1 ||
+        CoverageAudit.deleteMany !== mongoose.Model.deleteMany
+    ) {
+        await CoverageAudit.deleteMany({ workspaceId, ownerId });
+    }
+    if (
+        mongoose.connection.readyState === 1 ||
+        BackgroundJob.deleteMany !== mongoose.Model.deleteMany
+    ) {
+        await BackgroundJob.deleteMany({ workspaceId, ownerId });
+    }
+    if (
+        mongoose.connection.readyState === 1 ||
+        Syllabus.deleteMany !== mongoose.Model.deleteMany
+    ) {
+        await Syllabus.deleteMany({ workspaceId, ownerId });
+    }
+
     const deleted = await Workspace.findOneAndDelete({
         _id: workspaceId,
         ownerId,
@@ -157,7 +201,9 @@ export const deleteWorkspace = async (
         throw new AppError("Workspace not found", 404);
     }
 
-    await Promise.all(
-        workspaceDocs.map((doc) => storageService.deleteFile(doc.storageKey))
-    );
+    const allStorageKeys = [
+        ...workspaceDocs.map((doc) => doc.storageKey),
+        ...syllabusStorageKeys,
+    ];
+    await Promise.all(allStorageKeys.map((key) => storageService.deleteFile(key)));
 };

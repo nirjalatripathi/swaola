@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { getEmbeddingConfig } from "../config/embedding.config.js";
 import DocumentChunk from "../models/DocumentChunk.js";
+import CoverageAudit from "../models/CoverageAudit.js";
 import AppError from "../utils/AppError.js";
 import { chunkExtractedPages } from "../utils/textChunker.js";
 import {
@@ -177,6 +178,25 @@ export const processDocument = async (
         doc.embeddingModel = embeddedModel;
         doc.embeddingDimensions = embeddedDimensions;
         await doc.save();
+
+        if (
+            mongoose.connection.readyState === 1 ||
+            CoverageAudit.updateMany !== mongoose.Model.updateMany
+        ) {
+            await CoverageAudit.updateMany(
+                {
+                    ownerId: doc.ownerId,
+                    "documentSnapshots.documentId": doc._id,
+                },
+                {
+                    $set: {
+                        isStale: true,
+                        staleReason:
+                            "A study document included in this audit was reprocessed",
+                    },
+                }
+            );
+        }
 
         return {
             document: formatDocument(doc),

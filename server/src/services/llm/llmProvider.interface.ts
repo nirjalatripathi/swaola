@@ -8,6 +8,8 @@ export interface GenerateAnswerInput {
     messages: LlmChatTurn[];
     maxOutputTokens?: number;
     temperature?: number;
+    responseMimeType?: "text/plain" | "application/json";
+    responseSchema?: Record<string, unknown>;
 }
 
 export interface LlmTokenUsage {
